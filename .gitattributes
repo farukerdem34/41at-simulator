@@ -1,0 +1,2 @@
+* text=auto eol=lf
+data/turkey-261230.osm.pbf filter=lfs diff=lfs merge=lfs -text
