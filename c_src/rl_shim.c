@@ -525,6 +525,96 @@ void rl_draw_traffic_light(float x, float y, float z, float yaw_deg, int32_t pha
     rlPopMatrix();
 }
 
+void rl_draw_traffic_vehicle(
+    float cx, float cy, float cz,
+    float yaw_deg, float pitch_deg,
+    int32_t vtype, int32_t color_idx,
+    bool braking, bool headlights
+) {
+    rlPushMatrix();
+    rlTranslatef(cx, cy, cz);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+    rlRotatef(-pitch_deg, 1.0f, 0.0f, 0.0f);
+
+    uint8_t br = 185, bg = 188, bb = 194;
+    if (vtype == 0) {
+        // Istanbul Yellow Taxi
+        br = 242; bg = 192; bb = 22;
+    } else if (vtype == 2) {
+        // Istanbul Dolmus / Minibus
+        br = 236; bg = 238; bb = 240;
+    } else if (vtype == 3) {
+        // Commercial white van
+        br = 232; bg = 234; bb = 238;
+    } else {
+        switch (color_idx % 5) {
+            case 0: br = 224; bg = 226; bb = 230; break;
+            case 1: br = 54;  bg = 64;  bb = 78;  break;
+            case 2: br = 148; bg = 46;  bb = 48;  break;
+            case 3: br = 76;  bg = 92;  bb = 110; break;
+            default: br = 52; bg = 82;  bb = 68;  break;
+        }
+    }
+
+    float w = 1.84f;
+    float len = 4.25f;
+    float body_h = 0.72f;
+    if (vtype == 2) {
+        w = 2.02f; len = 5.35f; body_h = 1.05f;
+    } else if (vtype == 3) {
+        w = 1.98f; len = 4.95f; body_h = 1.15f;
+    } else if (vtype == 4) {
+        w = 1.76f; len = 3.80f; body_h = 0.70f;
+    }
+
+    float wz = len * 0.31f;
+    float wx = w * 0.46f;
+    DrawCube((Vector3){ -wx, 0.32f,  wz }, 0.24f, 0.64f, 0.64f, make_color(24, 24, 26, 255));
+    DrawCube((Vector3){  wx, 0.32f,  wz }, 0.24f, 0.64f, 0.64f, make_color(24, 24, 26, 255));
+    DrawCube((Vector3){ -wx, 0.32f, -wz }, 0.24f, 0.64f, 0.64f, make_color(24, 24, 26, 255));
+    DrawCube((Vector3){  wx, 0.32f, -wz }, 0.24f, 0.64f, 0.64f, make_color(24, 24, 26, 255));
+
+    // Lower chassis body
+    draw_shaded_box_raw(0.0f, 0.32f + body_h * 0.5f, 0.0f, w, body_h, len, br, bg, bb);
+
+    if (vtype == 2 || vtype == 3) {
+        // High cabin for dolmus / panelvan
+        draw_shaded_box_raw(0.0f, 0.32f + body_h + 0.48f, -0.10f, w * 0.94f, 0.92f, len * 0.88f, br, bg, bb);
+        // Dark window band
+        DrawCube((Vector3){ 0.0f, 0.32f + body_h + 0.52f, len * 0.36f }, w * 0.88f, 0.68f, 0.06f, make_color(28, 36, 46, 255));
+        if (vtype == 2) {
+            // Dolmus sky-blue side stripe & side windows
+            DrawCube((Vector3){ 0.0f, 0.32f + body_h + 0.50f, -0.10f }, w * 0.96f, 0.62f, len * 0.72f, make_color(30, 38, 48, 255));
+            DrawCube((Vector3){ 0.0f, 0.32f + body_h * 0.78f, 0.0f }, w + 0.04f, 0.18f, len * 0.92f, make_color(36, 126, 206, 255));
+        }
+    } else {
+        // Sedan / Taxi / Hatchback greenhouse cabin
+        float cab_len = (vtype == 4) ? len * 0.62f : len * 0.52f;
+        float cab_z = (vtype == 4) ? -0.35f : -0.22f;
+        draw_shaded_box_raw(0.0f, 0.32f + body_h + 0.30f, cab_z, w * 0.86f, 0.58f, cab_len, 32, 38, 48);
+        draw_shaded_box_raw(0.0f, 0.32f + body_h + 0.59f, cab_z, w * 0.82f, 0.06f, cab_len * 0.88f, br, bg, bb);
+    }
+
+    if (vtype == 0) {
+        // Taxi roof sign & dark side checker band
+        DrawCube((Vector3){ 0.0f, 0.32f + body_h + 0.68f, -0.15f }, 0.52f, 0.16f, 0.22f, make_color(255, 224, 95, 255));
+        DrawCube((Vector3){ 0.0f, 0.32f + body_h * 0.62f, 0.0f }, w + 0.03f, 0.12f, len * 0.75f, make_color(32, 32, 36, 255));
+    }
+
+    // Headlights & dynamic brake tail lights
+    float fz = len * 0.5f + 0.02f;
+    float lx = w * 0.36f;
+    Color h_col = headlights ? make_color(255, 248, 205, 255) : make_color(195, 200, 205, 255);
+    DrawCube((Vector3){ -lx, 0.68f, fz }, 0.32f, 0.16f, 0.05f, h_col);
+    DrawCube((Vector3){  lx, 0.68f, fz }, 0.32f, 0.16f, 0.05f, h_col);
+
+    Color t_col = braking ? make_color(255, 32, 32, 255) : make_color(135, 24, 24, 255);
+    DrawCube((Vector3){ -lx, 0.72f, -fz }, 0.34f, 0.18f, 0.05f, t_col);
+    DrawCube((Vector3){  lx, 0.72f, -fz }, 0.34f, 0.18f, 0.05f, t_col);
+
+    rlPopMatrix();
+}
+
 void rl_draw_oriented_box(
     float cx, float cy, float cz,
     float yaw_deg, float pitch_deg,

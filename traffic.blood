@@ -1,0 +1,285 @@
+namespace at_sim
+
+@derive(Copy)
+pub struct RouteDistPose {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub fx: f64
+    pub fz: f64
+    pub pitch_deg: f64
+    pub seg_idx: u64
+}
+
+pub struct TrafficCar {
+    pub route_dist: f64
+    pub lane_offset: f64
+    pub base_lane: f64
+    pub direction: i32
+    pub speed: f64
+    pub target_speed: f64
+    pub vehicle_type: i32
+    pub color_idx: i32
+    pub braking: bool
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw_deg: f64
+    pub pitch_deg: f64
+    pub seg_hint: u64
+}
+
+pub fn sample_route_at_dist(route: [RoutePoint], dist: f64, hint: u64) -> RouteDistPose {
+    if route.len() == 0 {
+        return RouteDistPose { x: 0.0, y: 100.0, z: 0.0, fx: 0.0, fz: 1.0, pitch_deg: 0.0, seg_idx: 0 }
+    }
+    if route.len() == 1 {
+        let p = route[0]
+        return RouteDistPose { x: p.x, y: p.y, z: p.z, fx: 0.0, fz: 1.0, pitch_deg: 0.0, seg_idx: 0 }
+    }
+
+    let n_segs = route.len() - 1
+    let max_d = route[n_segs].cum_dist
+    let d = std.f64.clamp(dist, 0.0, max_d)
+
+    let idx: u64 = if hint < n_segs { hint } else { 0 }
+    while idx + 1 < route.len() && route[idx + 1].cum_dist < d {
+        idx += 1
+    }
+    while idx > 0 && route[idx].cum_dist > d {
+        idx -= 1
+    }
+
+    let p0 = route[idx]
+    let p1 = route[idx + 1]
+    let seg_len = p1.cum_dist - p0.cum_dist
+    let t: f64 = if seg_len > 0.05 { std.f64.clamp((d - p0.cum_dist) / seg_len, 0.0, 1.0) } else { 0.0 }
+    let dx = p1.x - p0.x
+    let dz = p1.z - p0.z
+    let horiz = std.f64.sqrt(dx * dx + dz * dz)
+    let fx: f64 = if horiz > 0.05 { dx / horiz } else { 0.0 }
+    let fz: f64 = if horiz > 0.05 { dz / horiz } else { 1.0 }
+    let pitch_deg: f64 = if horiz > 0.5 {
+        std.f64.atan((p1.y - p0.y) / horiz) * 180.0 / std.f64.PI
+    } else {
+        0.0
+    }
+
+    RouteDistPose {
+        x: p0.x + t * dx,
+        y: p0.y + t * (p1.y - p0.y),
+        z: p0.z + t * dz,
+        fx: fx,
+        fz: fz,
+        pitch_deg: pitch_deg,
+        seg_idx: idx,
+    }
+}
+
+fn sync_car_world_pose(mut car: TrafficCar, route: [RoutePoint]) {
+    let pose = sample_route_at_dist(route, car.route_dist, car.seg_hint)
+    car.seg_hint = pose.seg_idx
+    let rx = -pose.fz
+    let rz = pose.fx
+    car.x = pose.x + rx * car.lane_offset
+    car.y = pose.y
+    car.z = pose.z + rz * car.lane_offset
+
+    let dir_fx = if car.direction >= 0 { pose.fx } else { -pose.fx }
+    let dir_fz = if car.direction >= 0 { pose.fz } else { -pose.fz }
+    car.yaw_deg = std.f64.atan2(dir_fx, dir_fz) * 180.0 / std.f64.PI
+    car.pitch_deg = if car.direction >= 0 { pose.pitch_deg } else { -pose.pitch_deg }
+}
+
+pub fn init_traffic(route: [RoutePoint], total_len: f64, bus_dist: f64) -> Vec<TrafficCar> {
+    let cars: Vec<TrafficCar> = []
+    if route.len() < 2 || total_len < 50.0 {
+        return cars
+    }
+
+    let count: u64 = 42
+    for i in 0..count {
+        let dir: i32 = if (i % 2) == 0 { 1 } else { -1 }
+        let lane: f64 = if dir > 0 {
+            if (i % 4) == 0 { 4.8 } else { 2.0 }
+        } else {
+            if (i % 4) == 1 { -2.2 } else { -5.0 }
+        }
+
+        let offset = -90.0 + (i.to_f64() / count.to_f64()) * 360.0
+        let rd = std.f64.clamp(bus_dist + offset, 15.0, total_len - 15.0)
+        // Avoid spawning right on top of player bus at start
+        if dir > 0 && std.f64.abs(rd - bus_dist) < 22.0 && lane > 0.0 && lane < 3.8 {
+            rd = std.f64.clamp(rd + 28.0, 15.0, total_len - 15.0)
+        }
+
+        let vtype = ((i * 7 + 1) % 5).to_i32()
+        let base_spd = 9.5 + (i % 6).to_f64() * 1.4
+        let c = TrafficCar {
+            route_dist: rd,
+            lane_offset: lane,
+            base_lane: lane,
+            direction: dir,
+            speed: base_spd,
+            target_speed: base_spd,
+            vehicle_type: vtype,
+            color_idx: (i % 5).to_i32(),
+            braking: false,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+            seg_hint: 0,
+        }
+        sync_car_world_pose(mut c, route)
+        cars.push(c)
+    }
+    cars
+}
+
+pub fn update_traffic(
+    mut cars: Vec<TrafficCar>,
+    route: [RoutePoint],
+    total_len: f64,
+    bus: BusState,
+    parked: [ParkedCar],
+    tlights: [TrafficLight],
+    sim_time: f64,
+    horn_pressed: bool,
+    dt: f64,
+) {
+    if route.len() < 2 || total_len < 50.0 {
+        return
+    }
+
+    for i in 0..cars.len() {
+        let c = cars[i]
+        let desired_spd = c.target_speed
+        let desired_lane = c.base_lane
+
+        // Check red/yellow traffic light ahead for forward lane traffic
+        if c.direction > 0 {
+            for tl_i in 0..tlights.len() {
+                let tl = tlights[tl_i]
+                let gap = tl.route_dist - c.route_dist
+                if gap > 2.0 && gap < 22.0 {
+                    let phase = traffic_light_phase(tl, sim_time)
+                    if phase != 0 {
+                        desired_spd = 0.0
+                        break
+                    }
+                }
+            }
+        }
+
+        // Check parked cars ahead in right lane & shift left smoothly to pass
+        if c.direction > 0 && c.base_lane > 3.5 {
+            for p_i in 0..parked.len() {
+                let pc = parked[p_i]
+                let pdx = pc.x - c.x
+                let pdz = pc.z - c.z
+                if pdx * pdx + pdz * pdz < 28.0 * 28.0 {
+                    desired_lane = 2.0
+                    break
+                }
+            }
+        }
+
+        // Follow distance to player bus (forward direction)
+        if c.direction > 0 {
+            let gap_bus = bus.route_dist - c.route_dist
+            if gap_bus > 4.0 && gap_bus < 28.0 && std.f64.abs(c.lane_offset - 2.4) < 2.2 {
+                let safe_v = std.f64.max(0.0, bus.speed * (gap_bus - 9.0) / 16.0)
+                if safe_v < desired_spd {
+                    desired_spd = safe_v
+                }
+            }
+            if horn_pressed && c.route_dist > bus.route_dist && (c.route_dist - bus.route_dist) < 42.0 {
+                desired_spd = std.f64.max(desired_spd, 14.5)
+            }
+        }
+
+        // Follow distance to other traffic vehicles in same direction & lane
+        for j in 0..cars.len() {
+            if i == j {
+                continue
+            }
+            let other = cars[j]
+            if other.direction != c.direction {
+                continue
+            }
+            if std.f64.abs(other.lane_offset - c.lane_offset) > 1.8 {
+                continue
+            }
+            let gap = if c.direction > 0 {
+                other.route_dist - c.route_dist
+            } else {
+                c.route_dist - other.route_dist
+            }
+            if gap > 0.0 && gap < 26.0 {
+                let cap = if gap < 9.5 { 0.0 } else { other.speed * (gap - 8.5) / 14.0 }
+                if cap < desired_spd {
+                    desired_spd = cap
+                }
+            }
+        }
+
+        // Smooth speed & braking lights
+        let prev_v = c.speed
+        if desired_spd < c.speed {
+            c.speed = std.f64.max(desired_spd, c.speed - 7.5 * dt)
+            c.braking = (prev_v - c.speed) > 0.01 || c.speed < 0.8
+        } else {
+            c.speed = std.f64.min(desired_spd, c.speed + 3.2 * dt)
+            c.braking = false
+        }
+
+        // Smooth lane shift
+        c.lane_offset += (desired_lane - c.lane_offset) * (1.0 - std.f64.exp(-3.5 * dt))
+
+        // Advance along route
+        c.route_dist += c.direction.to_f64() * c.speed * dt
+
+        // Recycle vehicles out of active window around bus
+        if c.route_dist < bus.route_dist - 140.0 || c.route_dist < 5.0 {
+            c.route_dist = std.f64.clamp(bus.route_dist + 240.0 + (i % 5).to_f64() * 14.0, 20.0, total_len - 15.0)
+            c.speed = c.target_speed
+        } else if c.route_dist > bus.route_dist + 290.0 || c.route_dist > total_len - 5.0 {
+            let spawn_ahead = c.direction < 0
+            if spawn_ahead {
+                c.route_dist = std.f64.clamp(bus.route_dist + 250.0 + (i % 4).to_f64() * 12.0, 20.0, total_len - 15.0)
+            } else {
+                c.route_dist = std.f64.clamp(bus.route_dist - 110.0 - (i % 4).to_f64() * 10.0, 15.0, total_len - 20.0)
+            }
+            c.speed = c.target_speed
+        }
+
+        sync_car_world_pose(mut c, route)
+        cars[i] = c
+    }
+}
+
+pub fn resolve_traffic_collisions(mut bus: BusState, mut cars: Vec<TrafficCar>) -> bool {
+    let hit = false
+    for i in 0..cars.len() {
+        let c = cars[i]
+        let dx = bus.x - c.x
+        let dz = bus.z - c.z
+        let d2 = dx * dx + dz * dz
+        if d2 < 3.6 * 3.6 {
+            let dist = std.f64.sqrt(d2)
+            let nx: f64 = if dist > 0.05 { dx / dist } else { 1.0 }
+            let nz: f64 = if dist > 0.05 { dz / dist } else { 0.0 }
+            let push = 3.65 - dist
+            bus.x += nx * push
+            bus.z += nz * push
+            bus.speed *= 0.50
+            c.speed *= 0.25
+            c.braking = true
+            cars[i] = c
+            hit = true
+        }
+    }
+    hit
+}

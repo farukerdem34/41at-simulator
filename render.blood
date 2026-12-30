@@ -211,6 +211,7 @@ pub fn render_world_scene(
     bus: BusState,
     cam: CameraState,
     cars: [ParkedCar],
+    traffic: [TrafficCar],
     lamps: [StreetLamp],
     trees: [TreeProp],
     tlights: [TrafficLight],
@@ -346,6 +347,27 @@ pub fn render_world_scene(
         let dz = c.z - bus.z
         if dx * dx + dz * dz <= cull_car2 {
             draw_parked_car(c, hazard_on)
+        }
+    }
+
+    // Live bidirectional Istanbul traffic
+    let headlights = is_wet || bus.headlights_on
+    for i in 0..traffic.len() {
+        let tc = traffic[i]
+        let dx = tc.x - bus.x
+        let dz = tc.z - bus.z
+        if dx * dx + dz * dz <= cull_car2 {
+            Rl.draw_traffic_vehicle(
+                tc.x.to_f32(),
+                tc.y.to_f32(),
+                tc.z.to_f32(),
+                tc.yaw_deg.to_f32(),
+                tc.pitch_deg.to_f32(),
+                tc.vehicle_type,
+                tc.color_idx,
+                tc.braking,
+                headlights,
+            )
         }
     }
 
