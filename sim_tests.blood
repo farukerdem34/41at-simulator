@@ -33,20 +33,82 @@ test "load generated 41at dat files" {
     }
 }
 
-test "slope affects acceleration and wet weather reduces braking" {
-    let dry_go = DriveInput { throttle: 1.0, steer: 0.0, handbrake: false, is_wet: false }
-    let a_flat = compute_net_accel(5.0, 0.0, dry_go)
-    let a_up = compute_net_accel(5.0, 0.10, dry_go)
-    let a_down = compute_net_accel(5.0, -0.10, dry_go)
+test "18t bus slope, wet braking, and door interlock" {
+    let dry_go = DriveInput {
+        throttle_pedal: 1.0,
+        brake_pedal: 0.0,
+        steer_cmd: 0.0,
+        handbrake: false,
+        is_wet: false,
+        reverse_req: false,
+    }
+    let a_flat = compute_net_accel(5.0, 0.0, 1, 1400.0, 8.2, false, dry_go)
+    let a_up = compute_net_accel(5.0, 0.10, 1, 1400.0, 8.2, false, dry_go)
+    let a_down = compute_net_accel(5.0, -0.10, 1, 1400.0, 8.2, false, dry_go)
     assert a_up < a_flat
     assert a_down > a_flat
 
-    let dry_brake = DriveInput { throttle: -1.0, steer: 0.0, handbrake: false, is_wet: false }
-    let wet_brake = DriveInput { throttle: -1.0, steer: 0.0, handbrake: false, is_wet: true }
-    let b_dry = compute_net_accel(12.0, 0.0, dry_brake)
-    let b_wet = compute_net_accel(12.0, 0.0, wet_brake)
-    // Dry braking has stronger negative acceleration than wet braking
+    // Door interlock blocks drive acceleration and holds bus
+    let a_door_open = compute_net_accel(2.0, 0.0, 1, 1400.0, 8.2, true, dry_go)
+    assert a_door_open < 0.0
+
+    let dry_brake = DriveInput {
+        throttle_pedal: 0.0,
+        brake_pedal: 1.0,
+        steer_cmd: 0.0,
+        handbrake: false,
+        is_wet: false,
+        reverse_req: false,
+    }
+    let wet_brake = DriveInput {
+        throttle_pedal: 0.0,
+        brake_pedal: 1.0,
+        steer_cmd: 0.0,
+        handbrake: false,
+        is_wet: true,
+        reverse_req: false,
+    }
+    let b_dry = compute_net_accel(12.0, 0.0, 3, 1400.0, 8.2, false, dry_brake)
+    let b_wet = compute_net_accel(12.0, 0.0, 3, 1400.0, 8.2, false, wet_brake)
     assert b_dry < b_wet
+}
+
+test "automatic transmission upshift, Ackermann turn, and suspension roll" {
+    let route = parse_route_text("0.0 100.0 0.0\n0.0 100.0 1000.0\n")?
+    let bus = make_bus_state(0.0, 100.0, 0.0, 0.0)
+    let drive_turn = DriveInput {
+        throttle_pedal: 1.0,
+        brake_pedal: 0.0,
+        steer_cmd: 1.0,
+        handbrake: false,
+        is_wet: false,
+        reverse_req: false,
+    }
+    for _i in 0..300 {
+        step_bus_physics(mut bus, route, drive_turn, 0.02)
+    }
+    assert bus.speed > 8.0
+    assert bus.gear >= 2
+    assert bus.rpm >= 650.0 && bus.rpm <= 2250.0
+    assert bus.steer_wheel_deg > 100.0
+    assert std.f64.abs(bus.yaw) > 0.2
+    assert std.f64.abs(bus.roll) > 0.005
+
+    // Hard braking causes air consumption and nose dive (pitch_dyn < 0)
+    let prev_air = bus.air_bar
+    let hard_brake = DriveInput {
+        throttle_pedal: 0.0,
+        brake_pedal: 1.0,
+        steer_cmd: 0.0,
+        handbrake: false,
+        is_wet: false,
+        reverse_req: false,
+    }
+    for _i in 0..40 {
+        step_bus_physics(mut bus, route, hard_brake, 0.02)
+    }
+    assert bus.air_bar < prev_air
+    assert bus.pitch_dyn < 0.0
 }
 
 test "dynamic route elevation and pitch interpolation" {
@@ -58,17 +120,8 @@ test "dynamic route elevation and pitch interpolation" {
 }
 
 test "parked car collision slows bus" {
-    let bus = BusState {
-        x: 1.0,
-        y: 100.0,
-        z: 0.0,
-        yaw: 0.0,
-        pitch: 0.0,
-        speed: 15.0,
-        slope_pct: 0.0,
-        seg_idx: 0,
-        route_dist: 0.0,
-    }
+    let bus = make_bus_state(1.0, 100.0, 0.0, 0.0)
+    bus.speed = 15.0
     let cars: Vec<ParkedCar> = [
         ParkedCar {
             x: 2.0,
@@ -90,17 +143,8 @@ test "stop boarding timer and trip progression" {
         Stop { x: 0.0, y: 100.0, z: 0.0, is_major: true, route_dist: 0.0, name: "Ayazağa" },
         Stop { x: 0.0, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Yeşiltepe" },
     ]
-    let bus = BusState {
-        x: 5.0,
-        y: 100.0,
-        z: 0.0,
-        yaw: 0.0,
-        pitch: 0.0,
-        speed: 0.2,
-        slope_pct: 0.0,
-        seg_idx: 0,
-        route_dist: 0.0,
-    }
+    let bus = make_bus_state(5.0, 100.0, 0.0, 0.0)
+    bus.speed = 0.2
     let trip = new_trip_state(stops, bus)
     let ev1 = update_trip_loop(mut trip, bus, stops, 0.1)
     assert trip.boarding

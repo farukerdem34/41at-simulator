@@ -120,49 +120,148 @@ pub fn sample_route_pose(
     }
 }
 
+pub const BUS_MASS: f64 = 18000.0
+pub const WHEEL_RADIUS: f64 = 0.51
+pub const FINAL_DRIVE: f64 = 4.80
+pub const WHEELBASE: f64 = 5.90
+
 @derive(Copy)
 pub struct DriveInput {
-    pub throttle: f64
-    pub steer: f64
+    pub throttle_pedal: f64
+    pub brake_pedal: f64
+    pub steer_cmd: f64
     pub handbrake: bool
     pub is_wet: bool
+    pub reverse_req: bool
+}
+
+pub fn make_bus_state(x: f64, y: f64, z: f64, yaw: f64) -> BusState {
+    BusState {
+        x: x,
+        y: y,
+        z: z,
+        yaw: yaw,
+        pitch: 0.0,
+        speed: 0.0,
+        slope_pct: 0.0,
+        seg_idx: 0,
+        route_dist: 0.0,
+        gear: 1,
+        rpm: 680.0,
+        air_bar: 8.2,
+        steer_wheel_deg: 0.0,
+        front_wheel_rad: 0.0,
+        roll: 0.0,
+        roll_vel: 0.0,
+        pitch_dyn: 0.0,
+        pitch_vel: 0.0,
+        susp_y: 0.0,
+        susp_vel: 0.0,
+        doors_open: false,
+        left_signal: false,
+        right_signal: false,
+        wipers_on: false,
+        wiper_phase: 0.0,
+        headlights_on: false,
+        braking: false,
+        passengers_onboard: 14,
+    }
+}
+
+fn gear_ratio(gear: i32) -> f64 {
+    match gear {
+        -1 => 3.90,
+        1 => 4.20,
+        2 => 2.60,
+        3 => 1.75,
+        4 => 1.25,
+        5 => 0.95,
+        6 => 0.78,
+        _ => 0.0,
+    }
+}
+
+pub fn engine_torque_nm(rpm: f64) -> f64 {
+    if rpm > 2250.0 {
+        return 0.0
+    }
+    if rpm < 1200.0 {
+        let t = std.f64.clamp((rpm - 650.0) / 550.0, 0.0, 1.0)
+        780.0 + t * 670.0
+    } else if rpm <= 1650.0 {
+        1450.0
+    } else {
+        let t = std.f64.clamp((rpm - 1650.0) / 600.0, 0.0, 1.0)
+        1450.0 - t * 550.0
+    }
+}
+
+fn wheel_rpm_for_gear(speed_abs: f64, gear: i32) -> f64 {
+    let ratio = gear_ratio(gear)
+    if ratio <= 0.0 {
+        return 680.0
+    }
+    let wheel_rps = speed_abs / (2.0 * std.f64.PI * WHEEL_RADIUS)
+    wheel_rps * ratio * FINAL_DRIVE * 60.0
 }
 
 pub fn compute_net_accel(
     speed: f64,
     pitch: f64,
+    gear: i32,
+    rpm: f64,
+    air_bar: f64,
+    doors_open: bool,
     input: DriveInput,
 ) -> f64 {
     let grip: f64 = if input.is_wet { 0.55 } else { 1.0 }
-    // Uphill (pitch > 0) pulls backward; downhill (pitch < 0) accelerates forward
-    let slope_accel = -9.81 * std.f64.sin(pitch) * 1.6
+    let g: f64 = 9.81
+    let f_grade = -BUS_MASS * g * std.f64.sin(pitch)
+    let f_aero = -0.5 * 1.225 * 0.72 * 7.8 * speed * std.f64.abs(speed)
 
-    let drive_accel: f64 = if input.handbrake {
-        if speed > 0.05 {
-            -12.5 * grip
-        } else if speed < -0.05 {
-            12.5 * grip
+    let roll_sign: f64 = if speed > 0.05 { 1.0 } else if speed < -0.05 { -1.0 } else { 0.0 }
+    let f_roll = -roll_sign * 0.0085 * BUS_MASS * g * std.f64.cos(pitch)
+
+    let effective_throttle: f64 = if doors_open { 0.0 } else { std.f64.clamp(input.throttle_pedal, 0.0, 1.0) }
+    let effective_brake: f64 = if doors_open {
+        0.65
+    } else if input.handbrake {
+        1.0
+    } else {
+        std.f64.clamp(input.brake_pedal, 0.0, 1.0)
+    }
+
+    let f_drive: f64 = if effective_throttle > 0.01 && gear != 0 {
+        let ratio = gear_ratio(gear)
+        let torque = engine_torque_nm(rpm) * effective_throttle
+        let mag = (torque * ratio * FINAL_DRIVE * 0.90) / WHEEL_RADIUS
+        if gear < 0 { -mag } else { mag }
+    } else {
+        0.0
+    }
+
+    let air_eff = std.f64.clamp((air_bar - 4.0) / 3.5, 0.25, 1.0)
+    let f_brake: f64 = if effective_brake > 0.01 {
+        let max_brake_n = 105000.0 * grip * air_eff * effective_brake
+        if speed > 0.04 {
+            -max_brake_n
+        } else if speed < -0.04 {
+            max_brake_n
         } else {
-            -slope_accel
-        }
-    } else if input.throttle > 0.0 {
-        let max_v: f64 = 21.0
-        let headroom = std.f64.clamp(1.0 - (speed / max_v) * 0.45, 0.25, 1.0)
-        5.8 * input.throttle * headroom
-    } else if input.throttle < 0.0 {
-        if speed > 0.35 {
-            // Braking: wet road reduces braking deceleration (increases stopping distance)
-            11.5 * input.throttle * grip
-        } else {
-            // Reverse gear
-            2.8 * input.throttle
+            -f_grade
         }
     } else {
         0.0
     }
 
-    let drag = (0.16 * grip + 0.011 * std.f64.abs(speed)) * speed
-    drive_accel + slope_accel - drag
+    // Mild retarder / engine braking while coasting
+    let f_retarder: f64 = if effective_throttle < 0.05 && std.f64.abs(speed) > 0.5 {
+        -speed * 260.0
+    } else {
+        0.0
+    }
+
+    (f_drive + f_brake + f_grade + f_aero + f_roll + f_retarder) / BUS_MASS
 }
 
 pub fn step_bus_physics(
@@ -171,24 +270,94 @@ pub fn step_bus_physics(
     input: DriveInput,
     dt: f64,
 ) {
-    let net_accel = compute_net_accel(bus.speed, bus.pitch, input)
+    // Update air pressure: compressor charges to 8.2 bar; braking consumes air
+    let brake_demand: f64 = if bus.doors_open {
+        0.65
+    } else if input.handbrake {
+        1.0
+    } else {
+        std.f64.clamp(input.brake_pedal, 0.0, 1.0)
+    }
+    bus.braking = brake_demand > 0.05
+    if brake_demand > 0.05 {
+        bus.air_bar -= 0.22 * brake_demand * dt
+    }
+    if bus.air_bar < 8.2 {
+        bus.air_bar += 0.14 * dt
+    }
+    bus.air_bar = std.f64.clamp(bus.air_bar, 4.2, 8.5)
+
+    // Automatic 6-speed ZF transmission logic
+    if bus.doors_open {
+        bus.gear = 0
+    } else if input.reverse_req && bus.speed < 0.4 {
+        bus.gear = -1
+    } else if bus.gear <= 0 && !input.reverse_req {
+        bus.gear = 1
+    }
+
+    let speed_abs = std.f64.abs(bus.speed)
+    if bus.gear >= 1 {
+        let cur_w_rpm = wheel_rpm_for_gear(speed_abs, bus.gear)
+        if bus.gear < 6 && cur_w_rpm > 1920.0 {
+            bus.gear += 1
+        } else if bus.gear > 1 && cur_w_rpm < 1080.0 {
+            bus.gear -= 1
+        }
+    }
+
+    let w_rpm = wheel_rpm_for_gear(speed_abs, bus.gear)
+    let conv_rpm = 680.0 + std.f64.clamp(input.throttle_pedal, 0.0, 1.0) * 680.0
+    let target_rpm = std.f64.clamp(if w_rpm > conv_rpm { w_rpm } else { conv_rpm }, 650.0, 2250.0)
+    bus.rpm += (target_rpm - bus.rpm) * (1.0 - std.f64.exp(-9.0 * dt))
+
+    // Longitudinal dynamics
+    let net_accel = compute_net_accel(
+        bus.speed,
+        bus.pitch,
+        bus.gear,
+        bus.rpm,
+        bus.air_bar,
+        bus.doors_open,
+        input,
+    )
+    let prev_speed = bus.speed
     bus.speed += net_accel * dt
 
-    if input.handbrake && std.f64.abs(bus.speed) < 0.25 {
-        bus.speed = 0.0
-    } else if input.throttle == 0.0 && std.f64.abs(bus.speed) < 0.04 && std.f64.abs(bus.pitch) < 0.025 {
+    if (input.handbrake || bus.doors_open || brake_demand > 0.25) && std.f64.abs(bus.speed) < 0.18 && (prev_speed * bus.speed <= 0.0 || std.f64.abs(net_accel) < 12.0) {
+        if brake_demand > 0.25 && std.f64.abs(bus.pitch) < 0.25 {
+            bus.speed = 0.0
+        }
+    } else if input.throttle_pedal < 0.01 && brake_demand < 0.01 && std.f64.abs(bus.speed) < 0.04 && std.f64.abs(bus.pitch) < 0.02 {
         bus.speed = 0.0
     }
-    bus.speed = std.f64.clamp(bus.speed, -6.5, 22.0)
+    bus.speed = std.f64.clamp(bus.speed, -8.0, 24.5)
 
-    let steer_grip: f64 = if input.is_wet { 0.80 } else { 1.0 }
-    let speed_factor = std.f64.clamp(std.f64.abs(bus.speed) / 5.5, 0.0, 1.0)
-    let dir_sign: f64 = if bus.speed >= -0.05 { 1.0 } else { -1.0 }
-    bus.yaw += input.steer * 1.25 * steer_grip * speed_factor * dir_sign * dt
+    // Ackermann steering wheel + front wheel angle
+    let steer_cmd = std.f64.clamp(input.steer_cmd, -1.0, 1.0)
+    if std.f64.abs(steer_cmd) > 0.05 {
+        bus.steer_wheel_deg += steer_cmd * 420.0 * dt
+    } else {
+        let return_rate = 220.0 + speed_abs * 30.0
+        if bus.steer_wheel_deg > 0.0 {
+            bus.steer_wheel_deg = std.f64.max(0.0, bus.steer_wheel_deg - return_rate * dt)
+        } else if bus.steer_wheel_deg < 0.0 {
+            bus.steer_wheel_deg = std.f64.min(0.0, bus.steer_wheel_deg + return_rate * dt)
+        }
+    }
+    bus.steer_wheel_deg = std.f64.clamp(bus.steer_wheel_deg, -540.0, 540.0)
+    bus.front_wheel_rad = (bus.steer_wheel_deg / 540.0) * 0.66
 
+    let understeer: f64 = if input.is_wet { 0.82 } else { 1.0 }
+    let eff_wheel = bus.front_wheel_rad * understeer
+    let omega = (bus.speed / WHEELBASE) * std.f64.tan(eff_wheel)
+    bus.yaw += omega * dt
+
+    // Integrate planar position
     bus.x += std.f64.sin(bus.yaw) * bus.speed * dt
     bus.z += std.f64.cos(bus.yaw) * bus.speed * dt
 
+    // Sample road altitude & grade
     let sample = sample_route_pose(route, bus.x, bus.z, bus.yaw, bus.seg_idx)
     bus.y = sample.y
     let pitch_alpha = 1.0 - std.f64.exp(-12.0 * dt)
@@ -196,6 +365,36 @@ pub fn step_bus_physics(
     bus.slope_pct = std.f64.tan(bus.pitch) * 100.0
     bus.seg_idx = sample.seg_idx
     bus.route_dist = sample.route_dist
+
+    // Air suspension: lateral body roll, longitudinal dive/squat, road micro-vibration
+    let a_lat = bus.speed * omega
+    let target_roll = std.f64.clamp(-a_lat * 0.011, -0.065, 0.065)
+    let roll_acc = 28.0 * (target_roll - bus.roll) - 7.5 * bus.roll_vel
+    bus.roll_vel += roll_acc * dt
+    bus.roll += bus.roll_vel * dt
+
+    let body_accel = (bus.speed - prev_speed) / (if dt > 0.001 { dt } else { 0.016 })
+    let target_pitch_dyn = std.f64.clamp(body_accel * 0.0045, -0.040, 0.040)
+    let pitch_acc = 32.0 * (target_pitch_dyn - bus.pitch_dyn) - 8.5 * bus.pitch_vel
+    bus.pitch_vel += pitch_acc * dt
+    bus.pitch_dyn += bus.pitch_vel * dt
+
+    let bump_target = std.f64.sin(bus.route_dist * 1.45) * 0.012 * std.f64.clamp(speed_abs / 12.0, 0.0, 1.0)
+    let susp_acc = 45.0 * (bump_target - bus.susp_y) - 9.0 * bus.susp_vel
+    bus.susp_vel += susp_acc * dt
+    bus.susp_y += bus.susp_vel * dt
+
+    // Wipers phase
+    if bus.wipers_on || input.is_wet {
+        bus.wiper_phase += dt * 3.8
+    } else {
+        let rem = bus.wiper_phase % (2.0 * std.f64.PI)
+        if rem > 0.05 {
+            bus.wiper_phase += dt * 3.2
+        } else {
+            bus.wiper_phase = 0.0
+        }
+    }
 }
 
 pub fn generate_parked_cars(route: [RoutePoint], stops: [Stop]) -> Vec<ParkedCar> {

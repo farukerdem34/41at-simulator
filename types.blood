@@ -48,9 +48,27 @@ pub struct BusState {
     pub slope_pct: f64
     pub seg_idx: u64
     pub route_dist: f64
+    pub gear: i32
+    pub rpm: f64
+    pub air_bar: f64
+    pub steer_wheel_deg: f64
+    pub front_wheel_rad: f64
+    pub roll: f64
+    pub roll_vel: f64
+    pub pitch_dyn: f64
+    pub pitch_vel: f64
+    pub susp_y: f64
+    pub susp_vel: f64
+    pub doors_open: bool
+    pub left_signal: bool
+    pub right_signal: bool
+    pub wipers_on: bool
+    pub wiper_phase: f64
+    pub headlights_on: bool
+    pub braking: bool
+    pub passengers_onboard: i32
 }
 
-@derive(Copy)
 pub struct CameraState {
     pub px: f64
     pub py: f64
@@ -58,6 +76,10 @@ pub struct CameraState {
     pub tx: f64
     pub ty: f64
     pub tz: f64
+    pub first_person: bool
+    pub look_yaw: f64
+    pub look_pitch: f64
+    pub roll: f64
 }
 
 @derive(Copy)

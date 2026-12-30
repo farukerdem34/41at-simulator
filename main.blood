@@ -10,17 +10,7 @@ fn initial_bus_state(world: WorldData) -> BusState {
     } else {
         0.0
     }
-    let bus = BusState {
-        x: x,
-        y: y,
-        z: z,
-        yaw: yaw,
-        pitch: 0.0,
-        speed: 0.0,
-        slope_pct: 0.0,
-        seg_idx: 0,
-        route_dist: 0.0,
-    }
+    let bus = make_bus_state(x, y, z, yaw)
     let s = sample_route_pose(world.route, bus.x, bus.z, bus.yaw, 0)
     bus.y = s.y
     bus.pitch = s.pitch
@@ -54,6 +44,10 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             tx: bus.x + fx * 6.0,
             ty: bus.y + 2.2,
             tz: bus.z + fz * 6.0,
+            first_person: true,
+            look_yaw: 0.0,
+            look_pitch: 0.0,
+            roll: 0.0,
         }
 
         let parked_cars = generate_parked_cars(world.route, world.stops)
@@ -101,14 +95,17 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 
             let is_wet = is_weather_wet(world.weather, rain_override)
 
-            let throttle: f64 = if Rl.is_key_down(KEY_W) || Rl.is_key_down(KEY_UP) {
+            let throttle_pedal: f64 = if Rl.is_key_down(KEY_W) || Rl.is_key_down(KEY_UP) {
                 1.0
-            } else if Rl.is_key_down(KEY_S) || Rl.is_key_down(KEY_DOWN) {
-                -1.0
             } else {
                 0.0
             }
-            let steer: f64 = if Rl.is_key_down(KEY_A) || Rl.is_key_down(KEY_LEFT) {
+            let brake_down = Rl.is_key_down(KEY_S) || Rl.is_key_down(KEY_DOWN)
+            let brake_pedal: f64 = if brake_down && bus.speed > 0.35 { 1.0 } else { 0.0 }
+            let reverse_req = brake_down && bus.speed <= 0.35
+            let eff_throttle = if reverse_req { 1.0 } else { throttle_pedal }
+
+            let steer_cmd: f64 = if Rl.is_key_down(KEY_A) || Rl.is_key_down(KEY_LEFT) {
                 1.0
             } else if Rl.is_key_down(KEY_D) || Rl.is_key_down(KEY_RIGHT) {
                 -1.0
@@ -117,13 +114,16 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             }
             let handbrake = Rl.is_key_down(KEY_SPACE)
             let drive = DriveInput {
-                throttle: throttle,
-                steer: steer,
+                throttle_pedal: eff_throttle,
+                brake_pedal: brake_pedal,
+                steer_cmd: steer_cmd,
                 handbrake: handbrake,
                 is_wet: is_wet,
+                reverse_req: reverse_req,
             }
 
             step_bus_physics(mut bus, world.route, drive, clamped_dt)
+            bus.doors_open = trip.boarding
             let _hit = resolve_parked_car_collisions(mut bus, parked_cars)
 
             let ev = update_trip_loop(mut trip, bus, world.stops, clamped_dt)
