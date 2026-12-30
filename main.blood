@@ -38,17 +38,18 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let fx = std.f64.sin(bus.yaw)
         let fz = std.f64.cos(bus.yaw)
         let cam = CameraState {
-            px: bus.x - fx * 15.0,
-            py: bus.y + 6.5,
-            pz: bus.z - fz * 15.0,
-            tx: bus.x + fx * 6.0,
-            ty: bus.y + 2.2,
-            tz: bus.z + fz * 6.0,
+            px: bus.x,
+            py: bus.y + 2.24,
+            pz: bus.z,
+            tx: bus.x + fx * 20.0,
+            ty: bus.y + 2.24,
+            tz: bus.z + fz * 20.0,
             first_person: true,
             look_yaw: 0.0,
             look_pitch: 0.0,
             roll: 0.0,
         }
+        update_camera(mut cam, bus, 0.0, 0.0, false, 0.0, 1.0)
 
         let parked_cars = generate_parked_cars(world.route, world.stops)
         let rain_drops = init_rain_drops(180, bus.x, bus.y, bus.z)
@@ -85,6 +86,29 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 
             if Rl.is_key_pressed(KEY_R) {
                 rain_override = !rain_override
+            }
+            if Rl.is_key_pressed(KEY_C) {
+                cam.first_person = !cam.first_person
+                cam.look_yaw = 0.0
+                cam.look_pitch = 0.0
+            }
+            if Rl.is_key_pressed(KEY_Q) {
+                bus.left_signal = !bus.left_signal
+                if bus.left_signal {
+                    bus.right_signal = false
+                }
+            }
+            if Rl.is_key_pressed(KEY_E) {
+                bus.right_signal = !bus.right_signal
+                if bus.right_signal {
+                    bus.left_signal = false
+                }
+            }
+            if Rl.is_key_pressed(KEY_V) {
+                bus.wipers_on = !bus.wipers_on
+            }
+            if Rl.is_key_pressed(KEY_L) {
+                bus.headlights_on = !bus.headlights_on
             }
             if Rl.is_key_pressed(KEY_H) && audio.korna >= 0 {
                 Rl.play_sound(audio.korna)
@@ -137,7 +161,17 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             if is_wet {
                 update_rain_drops(mut rain_drops, bus, world.weather.wind_kmh, clamped_dt)
             }
-            update_chase_camera(mut cam, bus, clamped_dt)
+            let mouse_look = Rl.is_mouse_button_down(1)
+            let mdx = Rl.get_mouse_delta_x().to_f64()
+            let mdy = Rl.get_mouse_delta_y().to_f64()
+            let key_look: f64 = if Rl.is_key_down(KEY_Z) {
+                1.0
+            } else if Rl.is_key_down(KEY_X) {
+                -1.0
+            } else {
+                0.0
+            }
+            update_camera(mut cam, bus, mdx, mdy, mouse_look, key_look, clamped_dt)
 
             Rl.begin_drawing()
             render_world_scene(world, bus, cam, parked_cars, rain_drops, trip, is_wet, sim_time, bus_model)

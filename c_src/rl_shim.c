@@ -75,6 +75,18 @@ bool rl_is_key_pressed(int32_t key) {
     return IsKeyPressed((int)key);
 }
 
+bool rl_is_mouse_button_down(int32_t button) {
+    return IsMouseButtonDown((int)button);
+}
+
+float rl_get_mouse_delta_x(void) {
+    return GetMouseDelta().x;
+}
+
+float rl_get_mouse_delta_y(void) {
+    return GetMouseDelta().y;
+}
+
 void rl_begin_drawing(void) {
     BeginDrawing();
 }
@@ -92,6 +104,21 @@ void rl_begin_mode3d(float px, float py, float pz, float tx, float ty, float tz,
     cam.position = (Vector3){ px, py, pz };
     cam.target = (Vector3){ tx, ty, tz };
     cam.up = (Vector3){ 0.0f, 1.0f, 0.0f };
+    cam.fovy = fovy;
+    cam.projection = CAMERA_PERSPECTIVE;
+    BeginMode3D(cam);
+}
+
+void rl_begin_mode3d_up(
+    float px, float py, float pz,
+    float tx, float ty, float tz,
+    float ux, float uy, float uz,
+    float fovy
+) {
+    Camera3D cam = { 0 };
+    cam.position = (Vector3){ px, py, pz };
+    cam.target = (Vector3){ tx, ty, tz };
+    cam.up = (Vector3){ ux, uy, uz };
     cam.fovy = fovy;
     cam.projection = CAMERA_PERSPECTIVE;
     BeginMode3D(cam);
@@ -211,6 +238,112 @@ void rl_draw_oriented_box(
     rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
     rlRotatef(-pitch_deg, 1.0f, 0.0f, 0.0f);
     DrawCube((Vector3){ ox, oy, oz }, sx, sy, sz, make_color(r, g, b, a));
+    rlPopMatrix();
+}
+
+void rl_draw_cockpit(
+    float cx, float cy, float cz,
+    float yaw_deg, float pitch_deg, float roll_deg,
+    float steer_wheel_deg, float wiper_phase,
+    bool left_sig, bool right_sig, bool doors_open, bool is_wet, double sim_time
+) {
+    rlPushMatrix();
+    rlTranslatef(cx, cy, cz);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+    rlRotatef(-pitch_deg, 1.0f, 0.0f, 0.0f);
+    rlRotatef(-roll_deg, 0.0f, 0.0f, 1.0f);
+
+    // Lower front bulkhead & dashboard base
+    DrawCube((Vector3){ 0.0f, 1.05f, 5.45f }, 2.48f, 0.78f, 0.45f, make_color(34, 37, 42, 255));
+    DrawCube((Vector3){ 0.36f, 1.48f, 5.18f }, 1.65f, 0.24f, 0.62f, make_color(44, 48, 54, 255));
+    // Driver instrument binnacle hood (+X is left/driver side)
+    DrawCube((Vector3){ 0.76f, 1.64f, 5.16f }, 0.56f, 0.14f, 0.32f, make_color(28, 30, 35, 255));
+    // Subtle backlit cluster screen
+    DrawCube((Vector3){ 0.76f, 1.56f, 5.01f }, 0.44f, 0.16f, 0.04f, make_color(18, 28, 42, 255));
+
+    bool blink_on = sin(sim_time * 7.5) > 0.0;
+    if (left_sig && blink_on) {
+        DrawCube((Vector3){ 0.90f, 1.60f, 4.99f }, 0.04f, 0.03f, 0.02f, make_color(45, 225, 95, 255));
+    }
+    if (right_sig && blink_on) {
+        DrawCube((Vector3){ 0.62f, 1.60f, 4.99f }, 0.04f, 0.03f, 0.02f, make_color(45, 225, 95, 255));
+    }
+    if (doors_open) {
+        DrawCube((Vector3){ 0.50f, 1.52f, 4.95f }, 0.05f, 0.04f, 0.03f, make_color(235, 70, 50, 255));
+    }
+
+    // Left & right A-pillars + top windshield header + sun visor
+    DrawCube((Vector3){ 1.24f, 2.25f, 5.45f }, 0.11f, 1.68f, 0.14f, make_color(30, 33, 38, 255));
+    DrawCube((Vector3){ -1.24f, 2.25f, 5.45f }, 0.11f, 1.68f, 0.14f, make_color(30, 33, 38, 255));
+    DrawCube((Vector3){ 0.0f, 3.06f, 5.42f }, 2.58f, 0.24f, 0.24f, make_color(36, 40, 46, 255));
+    // Tinted sun visor strip
+    DrawCube((Vector3){ 0.72f, 2.86f, 5.30f }, 0.92f, 0.14f, 0.03f, make_color(22, 26, 32, 220));
+
+    // Cabin ceiling & side window sills (so looking left/right shows real bus interior)
+    DrawCube((Vector3){ 0.0f, 3.16f, 3.40f }, 2.50f, 0.08f, 4.20f, make_color(210, 212, 216, 255));
+    DrawCube((Vector3){ 1.26f, 1.38f, 4.20f }, 0.08f, 0.55f, 2.40f, make_color(48, 52, 58, 255));
+    DrawCube((Vector3){ -1.26f, 1.38f, 4.20f }, 0.08f, 0.55f, 2.40f, make_color(48, 52, 58, 255));
+
+    // Yellow handrail & Istanbulkart / Akbil validator near right front door (-X side)
+    DrawCylinderEx((Vector3){ -0.68f, 1.0f, 4.82f }, (Vector3){ -0.68f, 2.95f, 4.82f }, 0.025f, 0.025f, 8, make_color(240, 192, 24, 255));
+    DrawCube((Vector3){ -0.76f, 1.62f, 4.82f }, 0.16f, 0.24f, 0.14f, make_color(242, 190, 22, 255));
+    DrawCube((Vector3){ -0.76f, 1.66f, 4.74f }, 0.10f, 0.08f, 0.02f, make_color(60, 195, 225, 255));
+
+    // Left & Right exterior wing mirrors visible from driver seat
+    // Left mirror (+X)
+    DrawCylinderEx((Vector3){ 1.26f, 2.42f, 5.42f }, (Vector3){ 1.48f, 2.34f, 5.52f }, 0.022f, 0.022f, 6, make_color(28, 30, 34, 255));
+    DrawCube((Vector3){ 1.50f, 2.18f, 5.54f }, 0.10f, 0.42f, 0.20f, make_color(26, 28, 32, 255));
+    DrawCube((Vector3){ 1.50f, 2.18f, 5.43f }, 0.08f, 0.36f, 0.02f, make_color(145, 165, 182, 255));
+    // Right mirror (-X, extended forward arm typical of city buses)
+    DrawCylinderEx((Vector3){ -1.26f, 2.48f, 5.44f }, (Vector3){ -1.52f, 2.36f, 5.72f }, 0.022f, 0.022f, 6, make_color(28, 30, 34, 255));
+    DrawCube((Vector3){ -1.54f, 2.20f, 5.74f }, 0.10f, 0.42f, 0.20f, make_color(26, 28, 32, 255));
+    DrawCube((Vector3){ -1.54f, 2.20f, 5.63f }, 0.08f, 0.36f, 0.02f, make_color(145, 165, 182, 255));
+
+    // Animated steering column & 3D steering wheel
+    rlPushMatrix();
+    rlTranslatef(0.76f, 1.58f, 4.86f);
+    rlRotatef(38.0f, 1.0f, 0.0f, 0.0f);
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, 0.0f }, (Vector3){ 0.0f, 0.0f, 0.26f }, 0.042f, 0.052f, 10, make_color(32, 34, 38, 255));
+    rlRotatef(-steer_wheel_deg, 0.0f, 0.0f, 1.0f);
+    // Center hub
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.02f }, (Vector3){ 0.0f, 0.0f, 0.03f }, 0.085f, 0.085f, 12, make_color(38, 40, 45, 255));
+    // 3 spokes
+    DrawCube((Vector3){ -0.11f, 0.0f, 0.0f }, 0.20f, 0.032f, 0.024f, make_color(44, 46, 52, 255));
+    DrawCube((Vector3){ 0.11f, 0.0f, 0.0f }, 0.20f, 0.032f, 0.024f, make_color(44, 46, 52, 255));
+    DrawCube((Vector3){ 0.0f, -0.11f, 0.0f }, 0.036f, 0.20f, 0.024f, make_color(44, 46, 52, 255));
+    // Rim built from 24 segments
+    const float rim_r = 0.23f;
+    for (int i = 0; i < 24; i++) {
+        float a0 = (float)i * (2.0f * 3.14159265f / 24.0f);
+        float a1 = (float)(i + 1) * (2.0f * 3.14159265f / 24.0f);
+        Vector3 p0 = { cosf(a0) * rim_r, sinf(a0) * rim_r, 0.0f };
+        Vector3 p1 = { cosf(a1) * rim_r, sinf(a1) * rim_r, 0.0f };
+        DrawCylinderEx(p0, p1, 0.020f, 0.020f, 6, make_color(28, 30, 34, 255));
+    }
+    rlPopMatrix();
+
+    // Animated windshield wipers
+    float sweep = 0.5f - 0.5f * cosf(wiper_phase);
+    float w_ang = -0.25f + sweep * 1.45f;
+    float w_len = 0.88f;
+    // Left wiper pivot
+    Vector3 lp0 = { 0.85f, 1.56f, 5.56f };
+    Vector3 lp1 = { 0.85f - sinf(w_ang) * w_len, 1.56f + cosf(w_ang) * w_len, 5.56f };
+    DrawCylinderEx(lp0, lp1, 0.015f, 0.012f, 6, make_color(20, 22, 26, 255));
+    // Right wiper pivot
+    Vector3 rp0 = { -0.25f, 1.56f, 5.56f };
+    Vector3 rp1 = { -0.25f - sinf(w_ang) * w_len, 1.56f + cosf(w_ang) * w_len, 5.56f };
+    DrawCylinderEx(rp0, rp1, 0.015f, 0.012f, 6, make_color(20, 22, 26, 255));
+
+    // Subtle windshield rain streaks when wet
+    if (is_wet) {
+        for (int i = 0; i < 18; i++) {
+            float rx = -1.05f + (float)((i * 37) % 210) / 100.0f;
+            float ry = 1.72f + fmodf((float)i * 0.23f - (float)sim_time * 0.45f + 10.0f, 1.15f);
+            DrawLine3D((Vector3){ rx, ry, 5.53f }, (Vector3){ rx - 0.02f, ry - 0.07f, 5.53f }, make_color(200, 220, 240, 110));
+        }
+    }
+
     rlPopMatrix();
 }
 

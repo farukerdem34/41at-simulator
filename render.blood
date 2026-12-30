@@ -1,28 +1,79 @@
 namespace at_sim
 
-pub fn update_chase_camera(mut cam: CameraState, bus: BusState, dt: f64) {
-    let fx = std.f64.sin(bus.yaw)
-    let fz = std.f64.cos(bus.yaw)
+pub fn update_camera(
+    mut cam: CameraState,
+    bus: BusState,
+    mouse_dx: f64,
+    mouse_dy: f64,
+    mouse_look: bool,
+    key_look: f64,
+    dt: f64,
+) {
+    if cam.first_person {
+        if mouse_look {
+            cam.look_yaw -= mouse_dx * 0.0035
+            cam.look_pitch -= mouse_dy * 0.0030
+        } else if std.f64.abs(key_look) > 0.05 {
+            cam.look_yaw += key_look * 1.4 * dt
+        } else {
+            let ret = 1.0 - std.f64.exp(-6.5 * dt)
+            cam.look_yaw += (0.0 - cam.look_yaw) * ret
+            cam.look_pitch += (0.0 - cam.look_pitch) * ret
+        }
+        cam.look_yaw = std.f64.clamp(cam.look_yaw, -1.55, 1.55)
+        cam.look_pitch = std.f64.clamp(cam.look_pitch, -0.45, 0.35)
 
-    // Position 15m behind and 6.5m above the bus
-    let desired_px = bus.x - fx * 15.0
-    let desired_py = bus.y + 6.5 - std.f64.sin(bus.pitch) * 4.0
-    let desired_pz = bus.z - fz * 15.0
+        let total_pitch = bus.pitch + bus.pitch_dyn
+        let sin_y = std.f64.sin(bus.yaw)
+        let cos_y = std.f64.cos(bus.yaw)
+        // Driver eye local offset: (+0.76m left, 2.24m + susp_y up, 4.42m forward)
+        let lx: f64 = 0.76
+        let ly: f64 = 2.24 + bus.susp_y
+        let lz: f64 = 4.42
 
-    let desired_tx = bus.x + fx * 6.0
-    let desired_ty = bus.y + 2.2
-    let desired_tz = bus.z + fz * 6.0
+        // Apply pitch around local X then yaw around Y
+        let py_p = ly * std.f64.cos(total_pitch) + lz * std.f64.sin(total_pitch)
+        let pz_p = -ly * std.f64.sin(total_pitch) + lz * std.f64.cos(total_pitch)
 
-    let alpha_pos = 1.0 - std.f64.exp(-6.0 * dt)
-    let alpha_tgt = 1.0 - std.f64.exp(-10.0 * dt)
+        cam.px = bus.x + lx * cos_y + pz_p * sin_y
+        cam.py = bus.y + py_p
+        cam.pz = bus.z - lx * sin_y + pz_p * cos_y
 
-    cam.px += (desired_px - cam.px) * alpha_pos
-    cam.py += (desired_py - cam.py) * alpha_pos
-    cam.pz += (desired_pz - cam.pz) * alpha_pos
+        let view_yaw = bus.yaw + cam.look_yaw
+        let view_pitch = total_pitch + cam.look_pitch
+        let cp = std.f64.cos(view_pitch)
+        let fwd_x = std.f64.sin(view_yaw) * cp
+        let fwd_y = std.f64.sin(view_pitch)
+        let fwd_z = std.f64.cos(view_yaw) * cp
 
-    cam.tx += (desired_tx - cam.tx) * alpha_tgt
-    cam.ty += (desired_ty - cam.ty) * alpha_tgt
-    cam.tz += (desired_tz - cam.tz) * alpha_tgt
+        cam.tx = cam.px + fwd_x * 24.0
+        cam.ty = cam.py + fwd_y * 24.0
+        cam.tz = cam.pz + fwd_z * 24.0
+        cam.roll = bus.roll
+    } else {
+        let fx = std.f64.sin(bus.yaw)
+        let fz = std.f64.cos(bus.yaw)
+
+        let desired_px = bus.x - fx * 15.5
+        let desired_py = bus.y + 6.2 - std.f64.sin(bus.pitch) * 4.0
+        let desired_pz = bus.z - fz * 15.5
+
+        let desired_tx = bus.x + fx * 7.0
+        let desired_ty = bus.y + 2.3
+        let desired_tz = bus.z + fz * 7.0
+
+        let alpha_pos = 1.0 - std.f64.exp(-6.5 * dt)
+        let alpha_tgt = 1.0 - std.f64.exp(-10.0 * dt)
+
+        cam.px += (desired_px - cam.px) * alpha_pos
+        cam.py += (desired_py - cam.py) * alpha_pos
+        cam.pz += (desired_pz - cam.pz) * alpha_pos
+
+        cam.tx += (desired_tx - cam.tx) * alpha_tgt
+        cam.ty += (desired_ty - cam.ty) * alpha_tgt
+        cam.tz += (desired_tz - cam.tz) * alpha_tgt
+        cam.roll = 0.0
+    }
 }
 
 fn draw_iett_stop(s: Stop) needs { Rl } {
@@ -219,14 +270,27 @@ pub fn render_world_scene(
         Rl.clear_background(135, 185, 235, 255)
     }
 
-    Rl.begin_mode3d(
+    // Right vector in XZ for bus yaw: (-cos(yaw), sin(yaw))
+    let rx = -std.f64.cos(bus.yaw)
+    let rz = std.f64.sin(bus.yaw)
+    let sin_r = std.f64.sin(cam.roll)
+    let cos_r = std.f64.cos(cam.roll)
+    let ux = -rx * sin_r
+    let uy = cos_r
+    let uz = -rz * sin_r
+    let fovy: f32 = if cam.first_person { 64.0 } else { 55.0 }
+
+    Rl.begin_mode3d_up(
         cam.px.to_f32(),
         cam.py.to_f32(),
         cam.pz.to_f32(),
         cam.tx.to_f32(),
         cam.ty.to_f32(),
         cam.tz.to_f32(),
-        55.0,
+        ux.to_f32(),
+        uy.to_f32(),
+        uz.to_f32(),
+        fovy,
     )
 
     // Local ground plane under bus
@@ -299,10 +363,27 @@ pub fn render_world_scene(
         }
     }
 
-    // 41AT Bus
-    if bus_model_handle >= 0 {
-        let yaw_deg = (bus.yaw * 180.0 / std.f64.PI).to_f32()
-        let pitch_deg = (bus.pitch * 180.0 / std.f64.PI).to_f32()
+    // 41AT Bus: cockpit in first-person, exterior body in third-person
+    let yaw_deg = (bus.yaw * 180.0 / std.f64.PI).to_f32()
+    let pitch_deg = ((bus.pitch + bus.pitch_dyn) * 180.0 / std.f64.PI).to_f32()
+    let roll_deg = (bus.roll * 180.0 / std.f64.PI).to_f32()
+    if cam.first_person {
+        Rl.draw_cockpit(
+            bus.x.to_f32(),
+            (bus.y + bus.susp_y).to_f32(),
+            bus.z.to_f32(),
+            yaw_deg,
+            pitch_deg,
+            roll_deg,
+            bus.steer_wheel_deg.to_f32(),
+            bus.wiper_phase.to_f32(),
+            bus.left_signal,
+            bus.right_signal,
+            bus.doors_open,
+            is_wet,
+            sim_time,
+        )
+    } else if bus_model_handle >= 0 {
         Rl.draw_model_oriented(
             bus_model_handle,
             bus.x.to_f32(),

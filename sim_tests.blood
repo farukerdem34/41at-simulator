@@ -168,3 +168,24 @@ test "turkish ascii transliteration and formatting" {
     assert fmt_distance(845.0) == "845 m"
     assert fmt_distance(2540.0) == "2.5 km"
 }
+
+test "first person camera sits inside front-left cockpit and looks ahead" {
+    let bus = make_bus_state(10.0, 50.0, 20.0, 0.0)
+    let cam = CameraState {
+        px: 0.0,
+        py: 0.0,
+        pz: 0.0,
+        tx: 0.0,
+        ty: 0.0,
+        tz: 1.0,
+        first_person: true,
+        look_yaw: 0.0,
+        look_pitch: 0.0,
+        roll: 0.0,
+    }
+    update_camera(mut cam, bus, 0.0, 0.0, false, 0.0, 0.1)
+    assert cam.px > 10.7 && cam.px < 10.85
+    assert cam.py > 52.1 && cam.py < 52.4
+    assert cam.pz > 24.3 && cam.pz < 24.6
+    assert cam.tz > cam.pz + 20.0
+}
