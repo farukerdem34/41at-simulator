@@ -34,6 +34,70 @@ static Color make_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     return c;
 }
 
+static uint8_t clamp_u8(float v) {
+    if (v < 0.0f) return 0;
+    if (v > 255.0f) return 255;
+    return (uint8_t)v;
+}
+
+static void draw_shaded_box_raw(
+    float cx, float cy, float cz,
+    float sx, float sy, float sz,
+    uint8_t r, uint8_t g, uint8_t b
+) {
+    float hx = sx * 0.5f;
+    float hy = sy * 0.5f;
+    float hz = sz * 0.5f;
+
+    float x0 = cx - hx, x1 = cx + hx;
+    float y0 = cy - hy, y1 = cy + hy;
+    float z0 = cz - hz, z1 = cz + hz;
+
+    rlBegin(RL_QUADS);
+
+    // Top (+Y): warm sunlit
+    rlColor4ub(clamp_u8(r * 1.06f), clamp_u8(g * 1.06f), clamp_u8(b * 1.05f), 255);
+    rlNormal3f(0.0f, 1.0f, 0.0f);
+    rlVertex3f(x0, y1, z1);
+    rlVertex3f(x1, y1, z1);
+    rlVertex3f(x1, y1, z0);
+    rlVertex3f(x0, y1, z0);
+
+    // Front (+Z): warm sun face
+    rlColor4ub(clamp_u8(r * 0.98f), clamp_u8(g * 0.98f), clamp_u8(b * 0.96f), 255);
+    rlNormal3f(0.0f, 0.0f, 1.0f);
+    rlVertex3f(x0, y0, z1);
+    rlVertex3f(x1, y0, z1);
+    rlVertex3f(x1, y1, z1);
+    rlVertex3f(x0, y1, z1);
+
+    // East (+X): medium light
+    rlColor4ub(clamp_u8(r * 0.88f), clamp_u8(g * 0.88f), clamp_u8(b * 0.90f), 255);
+    rlNormal3f(1.0f, 0.0f, 0.0f);
+    rlVertex3f(x1, y0, z1);
+    rlVertex3f(x1, y0, z0);
+    rlVertex3f(x1, y1, z0);
+    rlVertex3f(x1, y1, z1);
+
+    // West (-X): cool shadow side
+    rlColor4ub(clamp_u8(r * 0.76f), clamp_u8(g * 0.78f), clamp_u8(b * 0.82f), 255);
+    rlNormal3f(-1.0f, 0.0f, 0.0f);
+    rlVertex3f(x0, y0, z0);
+    rlVertex3f(x0, y0, z1);
+    rlVertex3f(x0, y1, z1);
+    rlVertex3f(x0, y1, z0);
+
+    // Back (-Z): deep shadow side
+    rlColor4ub(clamp_u8(r * 0.68f), clamp_u8(g * 0.70f), clamp_u8(b * 0.75f), 255);
+    rlNormal3f(0.0f, 0.0f, -1.0f);
+    rlVertex3f(x1, y0, z0);
+    rlVertex3f(x0, y0, z0);
+    rlVertex3f(x0, y1, z0);
+    rlVertex3f(x1, y1, z0);
+
+    rlEnd();
+}
+
 void rl_init_window(int32_t width, int32_t height, const uint8_t *title_ptr, size_t title_len) {
     char title[256];
     copy_cstr(title_ptr, title_len, title, sizeof(title));
@@ -224,6 +288,241 @@ void rl_draw_road_quad(
             236, 232, 210, 255
         );
     }
+}
+
+static void draw_road_strip_xz(
+    float x1, float y1, float z1,
+    float x2, float y2, float z2,
+    float rx, float rz,
+    float off_a, float off_b, float dy_a, float dy_b,
+    uint8_t r, uint8_t g, uint8_t b
+) {
+    draw_quad_xz(
+        x1 + rx * off_a, y1 + dy_a, z1 + rz * off_a,
+        x1 + rx * off_b, y1 + dy_b, z1 + rz * off_b,
+        x2 + rx * off_b, y2 + dy_b, z2 + rz * off_b,
+        x2 + rx * off_a, y2 + dy_a, z2 + rz * off_a,
+        r, g, b, 255
+    );
+}
+
+void rl_draw_road_segment_v2(
+    float x1, float y1, float z1,
+    float x2, float y2, float z2,
+    float half_width, bool draw_dash, bool is_wet
+) {
+    float dx = x2 - x1;
+    float dz = z2 - z1;
+    float len = sqrtf(dx * dx + dz * dz);
+    if (len < 0.001f) return;
+
+    float fx = dx / len;
+    float fz = dz / len;
+    float rx = -fz;
+    float rz = fx;
+
+    uint8_t ar = is_wet ? 34 : 54;
+    uint8_t ag = is_wet ? 37 : 57;
+    uint8_t ab = is_wet ? 43 : 63;
+
+    // 2-way avenue asphalt carriageway
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, -half_width, half_width, 0.03f, 0.03f, ar, ag, ab);
+
+    // Double yellow center median line
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, -0.22f, -0.07f, 0.055f, 0.055f, 224, 178, 32);
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, 0.07f, 0.22f, 0.055f, 0.055f, 224, 178, 32);
+
+    // Dashed lane dividers for left & right carriageways
+    if (draw_dash) {
+        float lane_off = half_width * 0.5f;
+        draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, lane_off - 0.10f, lane_off + 0.10f, 0.055f, 0.055f, 226, 228, 232);
+        draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, -lane_off - 0.10f, -lane_off + 0.10f, 0.055f, 0.055f, 226, 228, 232);
+    }
+
+    // Granite curbs + wide sidewalks
+    float sw_outer = half_width + 3.4f;
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, -half_width - 0.3f, -half_width, 0.14f, 0.03f, 118, 120, 126);
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, half_width, half_width + 0.3f, 0.03f, 0.14f, 118, 120, 126);
+
+    uint8_t sr = is_wet ? 112 : 148;
+    uint8_t sg = is_wet ? 115 : 149;
+    uint8_t sb = is_wet ? 120 : 152;
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, -sw_outer, -half_width - 0.3f, 0.14f, 0.14f, sr, sg, sb);
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, half_width + 0.3f, sw_outer, 0.14f, 0.14f, sr, sg, sb);
+
+    // Sloped embankment skirts so elevated roads blend into Istanbul hills
+    uint8_t er = is_wet ? 64 : 84;
+    uint8_t eg = is_wet ? 84 : 108;
+    uint8_t eb = is_wet ? 58 : 72;
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, -sw_outer - 16.0f, -sw_outer, -4.5f, 0.14f, er, eg, eb);
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, sw_outer, sw_outer + 16.0f, 0.14f, -4.5f, er, eg, eb);
+}
+
+void rl_draw_apartment_detailed(
+    float x, float y, float z,
+    float w, float h, float d,
+    uint8_t r, uint8_t g, uint8_t b,
+    int32_t seed
+) {
+    // Ground floor retail / lobby band
+    float gf_h = fminf(3.6f, h * 0.28f);
+    draw_shaded_box_raw(x, y + gf_h * 0.5f, z, w, gf_h, d, 72, 76, 84);
+    // Warm shopfront glass band
+    draw_shaded_box_raw(x, y + gf_h * 0.48f, z, w + 0.12f, gf_h * 0.52f, d + 0.12f, 52, 64, 78);
+    // Shop awning (tente)
+    uint8_t ar = (seed % 3 == 0) ? 175 : ((seed % 3 == 1) ? 45 : 205);
+    uint8_t ag = (seed % 3 == 0) ? 48 : ((seed % 3 == 1) ? 95 : 132);
+    uint8_t ab = (seed % 3 == 0) ? 48 : ((seed % 3 == 1) ? 148 : 42);
+    draw_shaded_box_raw(x, y + gf_h * 0.86f, z, w + 0.75f, 0.28f, d + 0.75f, ar, ag, ab);
+
+    // Upper residential facade
+    float upper_h = h - gf_h;
+    if (upper_h > 1.0f) {
+        draw_shaded_box_raw(x, y + gf_h + upper_h * 0.5f, z, w, upper_h, d, r, g, b);
+
+        // Floor slab/window bands every 3.1m
+        int floors = (int)(upper_h / 3.1f);
+        if (floors > 7) floors = 7;
+        for (int f = 0; f < floors; f++) {
+            float wy = y + gf_h + 1.55f + (float)f * 3.1f;
+            if (wy + 0.8f > y + h) break;
+            bool warm_lit = ((seed + f * 7) % 5) == 0;
+            uint8_t wr = warm_lit ? 225 : 44;
+            uint8_t wg = warm_lit ? 196 : 56;
+            uint8_t wb = warm_lit ? 128 : 72;
+            // Window strip wraps facade cleanly without z-fighting
+            draw_shaded_box_raw(x, wy, z, w + 0.14f, 1.05f, d * 0.74f, wr, wg, wb);
+            draw_shaded_box_raw(x, wy, z, w * 0.74f, 1.05f, d + 0.14f, wr, wg, wb);
+            // Subtle concrete balcony / floor ledge
+            draw_shaded_box_raw(x, wy - 0.75f, z, w + 0.36f, 0.20f, d + 0.36f, clamp_u8(r * 0.86f), clamp_u8(g * 0.86f), clamp_u8(b * 0.86f));
+        }
+    }
+
+    // Cornice + terracotta hipped roof + Istanbul rooftop water tank
+    draw_shaded_box_raw(x, y + h + 0.22f, z, w + 0.55f, 0.44f, d + 0.55f, 210, 206, 198);
+    draw_shaded_box_raw(x, y + h + 0.85f, z, w + 0.25f, 0.85f, d + 0.25f, 176, 78, 52);
+    draw_shaded_box_raw(x, y + h + 1.55f, z, w * 0.72f, 0.65f, d * 0.72f, 158, 68, 46);
+    draw_shaded_box_raw(x + w * 0.22f, y + h + 1.65f, z - d * 0.20f, 1.4f, 1.2f, 1.4f, 185, 188, 194);
+}
+
+void rl_draw_mosque_detailed(float x, float y, float z, float w, float h, float d) {
+    float base_h = h * 0.62f;
+    draw_shaded_box_raw(x, y + base_h * 0.5f, z, w, base_h, d, 234, 224, 204);
+    // Arched window bands
+    draw_shaded_box_raw(x, y + base_h * 0.38f, z, w + 0.14f, 1.8f, d * 0.70f, 52, 62, 74);
+    draw_shaded_box_raw(x, y + base_h * 0.38f, z, w * 0.70f, 1.8f, d + 0.14f, 52, 62, 74);
+    draw_shaded_box_raw(x, y + base_h * 0.75f, z, w + 0.14f, 1.3f, d * 0.62f, 52, 62, 74);
+    draw_shaded_box_raw(x, y + base_h * 0.75f, z, w * 0.62f, 1.3f, d + 0.14f, 52, 62, 74);
+
+    // Octagonal drum & lead dome
+    float dome_r = fminf(w, d) * 0.36f;
+    DrawCylinder((Vector3){ x, y + base_h, z }, dome_r * 1.06f, dome_r * 1.12f, 1.6f, 8, make_color(222, 212, 192, 255));
+    DrawSphere((Vector3){ x, y + base_h + 1.2f + dome_r * 0.22f, z }, dome_r, make_color(94, 108, 122, 255));
+    // Crescent finial (alem)
+    DrawCylinder((Vector3){ x, y + base_h + 1.2f + dome_r * 1.15f, z }, 0.05f, 0.16f, 2.2f, 6, make_color(218, 178, 54, 255));
+
+    // 4 small corner domes
+    float c_r = dome_r * 0.35f;
+    float cxo = w * 0.34f;
+    float czo = d * 0.34f;
+    DrawSphere((Vector3){ x - cxo, y + base_h + 0.2f, z - czo }, c_r, make_color(94, 108, 122, 255));
+    DrawSphere((Vector3){ x + cxo, y + base_h + 0.2f, z - czo }, c_r, make_color(94, 108, 122, 255));
+    DrawSphere((Vector3){ x - cxo, y + base_h + 0.2f, z + czo }, c_r, make_color(94, 108, 122, 255));
+    DrawSphere((Vector3){ x + cxo, y + base_h + 0.2f, z + czo }, c_r, make_color(94, 108, 122, 255));
+
+    // Minaret + serefe + lead spire (kulah)
+    float mx = x + w * 0.45f;
+    float mz = z + d * 0.45f;
+    float shaft_h = h * 1.22f;
+    DrawCylinder((Vector3){ mx, y, mz }, 0.82f, 1.08f, shaft_h, 12, make_color(232, 224, 206, 255));
+    DrawCylinder((Vector3){ mx, y + shaft_h * 0.76f, mz }, 1.38f, 1.15f, 0.65f, 12, make_color(205, 196, 178, 255));
+    DrawCylinder((Vector3){ mx, y + shaft_h, mz }, 0.02f, 0.92f, 4.8f, 12, make_color(74, 86, 100, 255));
+}
+
+void rl_draw_bus_shelter(float x, float y, float z, float yaw_deg, bool is_major) {
+    rlPushMatrix();
+    rlTranslatef(x, y, z);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+
+    // Concrete platform pad
+    draw_shaded_box_raw(0.0f, 0.12f, 0.0f, 2.2f, 0.24f, 4.6f, 158, 162, 168);
+
+    // IETT blue pole + yellow sign
+    DrawCylinder((Vector3){ 0.65f, 0.24f, 1.95f }, 0.07f, 0.07f, 3.25f, 8, make_color(18, 86, 175, 255));
+    draw_shaded_box_raw(0.65f, 3.15f, 1.95f, 0.16f, 0.64f, 0.92f, 245, 198, 28);
+
+    // Modern dark steel & tinted glass bus shelter
+    draw_shaded_box_raw(-0.65f, 1.35f, -1.65f, 0.10f, 2.4f, 0.10f, 42, 46, 52);
+    draw_shaded_box_raw(-0.65f, 1.35f, 1.25f, 0.10f, 2.4f, 0.10f, 42, 46, 52);
+    // Glass rear panel
+    DrawCube((Vector3){ -0.65f, 1.40f, -0.20f }, 0.04f, 2.15f, 2.80f, make_color(120, 155, 180, 125));
+    // Shelter bench & canopy roof
+    draw_shaded_box_raw(-0.35f, 0.62f, -0.20f, 0.45f, 0.10f, 2.40f, 176, 120, 64);
+    draw_shaded_box_raw(0.0f, 2.58f, -0.20f, 1.65f, 0.12f, 3.25f, 48, 52, 58);
+
+    if (is_major) {
+        // Red & white simitci cart beside major stops
+        float sx = -0.25f;
+        float sz = -3.45f;
+        DrawCylinder((Vector3){ sx, 0.30f, sz - 0.55f }, 0.28f, 0.28f, 0.12f, 10, make_color(32, 32, 36, 255));
+        DrawCylinder((Vector3){ sx, 0.30f, sz + 0.55f }, 0.28f, 0.28f, 0.12f, 10, make_color(32, 32, 36, 255));
+        draw_shaded_box_raw(sx, 0.72f, sz, 0.90f, 0.65f, 1.40f, 205, 36, 36);
+        draw_shaded_box_raw(sx, 1.32f, sz, 0.82f, 0.55f, 1.32f, 240, 242, 245);
+        draw_shaded_box_raw(sx, 2.15f, sz - 0.38f, 1.15f, 0.12f, 0.76f, 210, 38, 38);
+        draw_shaded_box_raw(sx, 2.15f, sz + 0.38f, 1.15f, 0.12f, 0.76f, 246, 246, 246);
+    }
+
+    rlPopMatrix();
+}
+
+void rl_draw_street_lamp(float x, float y, float z, float yaw_deg, bool lit) {
+    rlPushMatrix();
+    rlTranslatef(x, y, z);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+
+    DrawCylinder((Vector3){ 0.0f, 0.0f, 0.0f }, 0.09f, 0.14f, 6.8f, 8, make_color(128, 134, 142, 255));
+    DrawCylinderEx((Vector3){ 0.0f, 6.7f, 0.0f }, (Vector3){ 0.0f, 7.1f, 1.6f }, 0.06f, 0.05f, 6, make_color(128, 134, 142, 255));
+    Color lamp_col = lit ? make_color(255, 232, 168, 255) : make_color(205, 210, 216, 255);
+    DrawCube((Vector3){ 0.0f, 7.06f, 1.65f }, 0.36f, 0.12f, 0.55f, lamp_col);
+
+    rlPopMatrix();
+}
+
+void rl_draw_tree(float x, float y, float z, float height, int32_t variant) {
+    float trunk_h = height * 0.38f;
+    DrawCylinder((Vector3){ x, y, z }, 0.18f, 0.28f, trunk_h, 7, make_color(94, 68, 46, 255));
+    if (variant == 2) {
+        // Slender Istanbul cypress (servi)
+        DrawCylinder((Vector3){ x, y + trunk_h * 0.85f, z }, 0.22f, 1.15f, height * 0.72f, 8, make_color(44, 86, 48, 255));
+    } else {
+        // Layered plane tree (cinar) crown
+        float cr = height * 0.30f;
+        uint8_t g1 = (variant == 0) ? 106 : 92;
+        uint8_t g2 = (variant == 0) ? 124 : 112;
+        DrawSphere((Vector3){ x, y + trunk_h + cr * 0.55f, z }, cr, make_color(52, g1, 46, 255));
+        DrawSphere((Vector3){ x + cr * 0.35f, y + trunk_h + cr * 0.9f, z - cr * 0.25f }, cr * 0.72f, make_color(64, g2, 52, 255));
+    }
+}
+
+void rl_draw_traffic_light(float x, float y, float z, float yaw_deg, int32_t phase) {
+    rlPushMatrix();
+    rlTranslatef(x, y, z);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+
+    // Pole & cantilever arm extending left over roadway (-X is right; +X is left toward road center)
+    DrawCylinder((Vector3){ 0.0f, 0.0f, 0.0f }, 0.11f, 0.14f, 5.4f, 8, make_color(62, 66, 72, 255));
+    DrawCylinderEx((Vector3){ 0.0f, 5.2f, 0.0f }, (Vector3){ 3.2f, 5.2f, 0.0f }, 0.08f, 0.07f, 6, make_color(62, 66, 72, 255));
+
+    // Signal housing facing oncoming bus (-Z faces approaching bus)
+    draw_shaded_box_raw(2.6f, 4.95f, 0.0f, 0.42f, 1.15f, 0.32f, 28, 30, 34);
+    Color c_red = (phase == 2) ? make_color(255, 45, 40, 255) : make_color(68, 22, 22, 255);
+    Color c_yel = (phase == 1) ? make_color(255, 195, 25, 255) : make_color(68, 52, 18, 255);
+    Color c_grn = (phase == 0) ? make_color(45, 232, 95, 255) : make_color(20, 62, 32, 255);
+    DrawCube((Vector3){ 2.6f, 5.28f, -0.17f }, 0.22f, 0.22f, 0.05f, c_red);
+    DrawCube((Vector3){ 2.6f, 4.95f, -0.17f }, 0.22f, 0.22f, 0.05f, c_yel);
+    DrawCube((Vector3){ 2.6f, 4.62f, -0.17f }, 0.22f, 0.22f, 0.05f, c_grn);
+
+    rlPopMatrix();
 }
 
 void rl_draw_oriented_box(

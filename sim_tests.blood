@@ -189,3 +189,27 @@ test "first person camera sits inside front-left cockpit and looks ahead" {
     assert cam.pz > 24.3 && cam.pz < 24.6
     assert cam.tz > cam.pz + 20.0
 }
+
+test "city props generation and traffic light phase cycle" {
+    provide { std.sys.Host } {
+        let world = load_world_data()?
+        let lamps = generate_street_lamps(world.route)
+        let trees = generate_trees(world.route, world.stops)
+        let tlights = generate_traffic_lights(world.route, world.stops)
+        assert lamps.len() > 200
+        assert trees.len() > 200
+        assert tlights.len() > 20
+
+        let tl = TrafficLight {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            yaw_deg: 0.0,
+            route_dist: 100.0,
+            phase_offset: 0.0,
+        }
+        assert traffic_light_phase(tl, 5.0) == 0
+        assert traffic_light_phase(tl, 15.0) == 1
+        assert traffic_light_phase(tl, 20.0) == 2
+    }
+}

@@ -439,8 +439,8 @@ pub fn generate_parked_cars(route: [RoutePoint], stops: [Stop]) -> Vec<ParkedCar
         let rx = -fz
         let rz = fx
 
-        let cx = p0.x + rx * 2.85
-        let cz = p0.z + rz * 2.85
+        let cx = p0.x + rx * 5.8
+        let cz = p0.z + rz * 5.8
         let yaw_deg = std.f64.atan2(fx, fz) * 180.0 / std.f64.PI
         let pitch_deg = std.f64.atan((p1.y - p0.y) / horiz) * 180.0 / std.f64.PI
         let cidx = (cars.len() % 4).to_i32()
@@ -633,10 +633,15 @@ pub fn warp_to_next_stop(
     } else {
         0.0
     }
-    bus.x = p0.x + t * (p1.x - p0.x)
+    let fx = p1.x - p0.x
+    let fz = p1.z - p0.z
+    let yaw = std.f64.atan2(fx, fz)
+    let rx = -std.f64.cos(yaw)
+    let rz = std.f64.sin(yaw)
+    bus.x = p0.x + t * fx + rx * 2.4
     bus.y = p0.y + t * (p1.y - p0.y)
-    bus.z = p0.z + t * (p1.z - p0.z)
-    bus.yaw = std.f64.atan2(p1.x - p0.x, p1.z - p0.z)
+    bus.z = p0.z + t * fz + rz * 2.4
+    bus.yaw = yaw
     bus.speed = 0.0
     bus.seg_idx = seg_i
     let sample = sample_route_pose(route, bus.x, bus.z, bus.yaw, seg_i)

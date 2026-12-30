@@ -1,0 +1,193 @@
+namespace at_sim
+
+@derive(Copy)
+pub struct StreetLamp {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw_deg: f64
+}
+
+@derive(Copy)
+pub struct TreeProp {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub height: f64
+    pub variant: i32
+}
+
+@derive(Copy)
+pub struct TrafficLight {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw_deg: f64
+    pub route_dist: f64
+    pub phase_offset: f64
+}
+
+pub fn generate_street_lamps(route: [RoutePoint]) -> Vec<StreetLamp> {
+    let lamps: Vec<StreetLamp> = []
+    if route.len() < 2 {
+        return lamps
+    }
+    let next_dist: f64 = 24.0
+    let side_flip: bool = true
+    for i in 0..(route.len() - 1) {
+        let p0 = route[i]
+        let p1 = route[i + 1]
+        if p0.cum_dist < next_dist {
+            continue
+        }
+        next_dist = p0.cum_dist + 46.0
+        let dx = p1.x - p0.x
+        let dz = p1.z - p0.z
+        let horiz = std.f64.sqrt(dx * dx + dz * dz)
+        if horiz < 0.5 {
+            continue
+        }
+        let fx = dx / horiz
+        let fz = dz / horiz
+        let rx = -fz
+        let rz = fx
+        let sign: f64 = if side_flip { 1.0 } else { -1.0 }
+        side_flip = !side_flip
+
+        let lx = p0.x + rx * (8.2 * sign)
+        let lz = p0.z + rz * (8.2 * sign)
+        // Face inward toward road center
+        let inward_x = -rx * sign
+        let inward_z = -rz * sign
+        let yaw_deg = std.f64.atan2(inward_x, inward_z) * 180.0 / std.f64.PI
+        lamps.push(StreetLamp {
+            x: lx,
+            y: p0.y,
+            z: lz,
+            yaw_deg: yaw_deg,
+        })
+    }
+    lamps
+}
+
+pub fn generate_trees(route: [RoutePoint], stops: [Stop]) -> Vec<TreeProp> {
+    let trees: Vec<TreeProp> = []
+    if route.len() < 2 {
+        return trees
+    }
+    let next_dist: f64 = 18.0
+    for i in 0..(route.len() - 1) {
+        let p0 = route[i]
+        let p1 = route[i + 1]
+        if p0.cum_dist < next_dist {
+            continue
+        }
+        next_dist = p0.cum_dist + 34.0
+
+        let near_stop = for s_idx in 0..stops.len() {
+            let st = stops[s_idx]
+            let sdx = st.x - p0.x
+            let sdz = st.z - p0.z
+            if sdx * sdx + sdz * sdz < 22.0 * 22.0 {
+                break true
+            }
+        } else {
+            false
+        }
+        if near_stop {
+            continue
+        }
+
+        let dx = p1.x - p0.x
+        let dz = p1.z - p0.z
+        let horiz = std.f64.sqrt(dx * dx + dz * dz)
+        if horiz < 0.5 {
+            continue
+        }
+        let fx = dx / horiz
+        let fz = dz / horiz
+        let rx = -fz
+        let rz = fx
+
+        let side: f64 = if (trees.len() % 2) == 0 { 1.0 } else { -1.0 }
+        let tx = p0.x + rx * (10.2 * side)
+        let tz = p0.z + rz * (10.2 * side)
+        let h = 6.2 + (trees.len() % 5).to_f64() * 1.15
+        let var_i = (trees.len() % 3).to_i32()
+        trees.push(TreeProp {
+            x: tx,
+            y: p0.y,
+            z: tz,
+            height: h,
+            variant: var_i,
+        })
+    }
+    trees
+}
+
+pub fn generate_traffic_lights(route: [RoutePoint], stops: [Stop]) -> Vec<TrafficLight> {
+    let lights: Vec<TrafficLight> = []
+    if route.len() < 2 {
+        return lights
+    }
+    let next_dist: f64 = 420.0
+    for i in 0..(route.len() - 1) {
+        let p0 = route[i]
+        let p1 = route[i + 1]
+        if p0.cum_dist < next_dist {
+            continue
+        }
+        next_dist = p0.cum_dist + 520.0
+
+        let near_stop = for s_idx in 0..stops.len() {
+            let st = stops[s_idx]
+            let sdx = st.x - p0.x
+            let sdz = st.z - p0.z
+            if sdx * sdx + sdz * sdz < 30.0 * 30.0 {
+                break true
+            }
+        } else {
+            false
+        }
+        if near_stop {
+            continue
+        }
+
+        let dx = p1.x - p0.x
+        let dz = p1.z - p0.z
+        let horiz = std.f64.sqrt(dx * dx + dz * dz)
+        if horiz < 0.5 {
+            continue
+        }
+        let fx = dx / horiz
+        let fz = dz / horiz
+        let rx = -fz
+        let rz = fx
+
+        let lx = p0.x + rx * 7.8
+        let lz = p0.z + rz * 7.8
+        let yaw_deg = std.f64.atan2(fx, fz) * 180.0 / std.f64.PI
+        let offset = (lights.len() % 4).to_f64() * 7.0
+        lights.push(TrafficLight {
+            x: lx,
+            y: p0.y,
+            z: lz,
+            yaw_deg: yaw_deg,
+            route_dist: p0.cum_dist,
+            phase_offset: offset,
+        })
+    }
+    lights
+}
+
+// Returns 0 = green (14s), 1 = yellow (3s), 2 = red (11s)
+pub fn traffic_light_phase(tl: TrafficLight, sim_time: f64) -> i32 {
+    let t = (sim_time + tl.phase_offset) % 28.0
+    if t < 14.0 {
+        0
+    } else if t < 17.0 {
+        1
+    } else {
+        2
+    }
+}

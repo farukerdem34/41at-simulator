@@ -1,16 +1,19 @@
 namespace at_sim
 
 fn initial_bus_state(world: WorldData) -> BusState {
-    let x: f64 = if world.route.len() > 0 { world.route[0].x } else { 0.0 }
-    let y: f64 = if world.route.len() > 0 { world.route[0].y } else { 100.0 }
-    let z: f64 = if world.route.len() > 0 { world.route[0].z } else { 0.0 }
+    let x0: f64 = if world.route.len() > 0 { world.route[0].x } else { 0.0 }
+    let y0: f64 = if world.route.len() > 0 { world.route[0].y } else { 100.0 }
+    let z0: f64 = if world.route.len() > 0 { world.route[0].z } else { 0.0 }
     let yaw: f64 = if world.route.len() > 1 {
         let p1 = world.route[1]
-        std.f64.atan2(p1.x - x, p1.z - z)
+        std.f64.atan2(p1.x - x0, p1.z - z0)
     } else {
         0.0
     }
-    let bus = make_bus_state(x, y, z, yaw)
+    // Start in right-hand forward driving lane (+2.4m right of centerline)
+    let rx = -std.f64.cos(yaw)
+    let rz = std.f64.sin(yaw)
+    let bus = make_bus_state(x0 + rx * 2.4, y0, z0 + rz * 2.4, yaw)
     let s = sample_route_pose(world.route, bus.x, bus.z, bus.yaw, 0)
     bus.y = s.y
     bus.pitch = s.pitch
@@ -52,6 +55,9 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         update_camera(mut cam, bus, 0.0, 0.0, false, 0.0, 1.0)
 
         let parked_cars = generate_parked_cars(world.route, world.stops)
+        let lamps = generate_street_lamps(world.route)
+        let trees = generate_trees(world.route, world.stops)
+        let tlights = generate_traffic_lights(world.route, world.stops)
         let rain_drops = init_rain_drops(180, bus.x, bus.y, bus.z)
         let trip = new_trip_state(world.stops, bus)
         let rain_override = false
@@ -174,7 +180,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             update_camera(mut cam, bus, mdx, mdy, mouse_look, key_look, clamped_dt)
 
             Rl.begin_drawing()
-            render_world_scene(world, bus, cam, parked_cars, rain_drops, trip, is_wet, sim_time, bus_model)
+            render_world_scene(world, bus, cam, parked_cars, lamps, trees, tlights, rain_drops, trip, is_wet, sim_time, bus_model)
             render_hud(world, bus, trip, is_wet)
             Rl.end_drawing()
         }
