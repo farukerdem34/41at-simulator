@@ -235,8 +235,15 @@ test "bidirectional traffic stops for red lights and detects collisions" {
         },
     ]
     let bus = make_bus_state(2.4, 100.0, 0.0, 0.0)
-    let cars = init_traffic(route, 500.0, 0.0)
-    assert cars.len() > 20
+    let cars = init_traffic(route, 500.0, bus, parked)
+    assert cars.len() > 10
+
+    // No AI car spawns inside or near the bus (>= 40m clearance)
+    for i in 0..cars.len() {
+        let dx = cars[i].x - bus.x
+        let dz = cars[i].z - bus.z
+        assert dx * dx + dz * dz >= 40.0 * 40.0
+    }
 
     // Place car 0 right before the red traffic light (t=20 -> phase 2 = red)
     let c0 = cars[0]
@@ -244,11 +251,23 @@ test "bidirectional traffic stops for red lights and detects collisions" {
     c0.route_dist = 48.0
     c0.lane_offset = 2.0
     c0.speed = 10.0
+    c0.x = 2.0
+    c0.z = 48.0
     cars[0] = c0
     let prev_v = cars[0].speed
     update_traffic(mut cars, route, 500.0, bus, parked, tlights, 20.0, false, 0.4)
     assert cars[0].speed < prev_v
     assert cars[0].braking
+
+    // Moving a car on top of bus and calling clear_traffic_near_bus clears it safely
+    let c1 = cars[1]
+    c1.x = bus.x
+    c1.z = bus.z
+    cars[1] = c1
+    clear_traffic_near_bus(mut cars, route, 500.0, bus, parked)
+    let cdx = cars[1].x - bus.x
+    let cdz = cars[1].z - bus.z
+    assert cdx * cdx + cdz * cdz >= 40.0 * 40.0
 }
 
 test "pedestrians walk on sidewalks and board bus when doors open at stop" {

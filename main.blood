@@ -55,7 +55,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         update_camera(mut cam, bus, 0.0, 0.0, false, 0.0, 1.0)
 
         let parked_cars = generate_parked_cars(world.route, world.stops)
-        let traffic_cars = init_traffic(world.route, world.total_length, bus.route_dist)
+        let traffic_cars = init_traffic(world.route, world.total_length, bus, parked_cars)
         let pedestrians = init_pedestrians(world.route, world.stops, world.total_length, bus.route_dist)
         let lamps = generate_street_lamps(world.route)
         let trees = generate_trees(world.route, world.stops)
@@ -127,6 +127,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             }
             if Rl.is_key_pressed(KEY_N) {
                 warp_to_next_stop(mut bus, world.route, world.stops, trip)
+                clear_traffic_near_bus(mut traffic_cars, world.route, world.total_length, bus, parked_cars)
             }
             if Rl.is_key_pressed(KEY_F1) {
                 show_hud = !show_hud

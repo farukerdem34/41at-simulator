@@ -91,13 +91,87 @@ fn sync_car_world_pose(mut car: TrafficCar, route: [RoutePoint]) {
     car.pitch_deg = if car.direction >= 0 { pose.pitch_deg } else { -pose.pitch_deg }
 }
 
-pub fn init_traffic(route: [RoutePoint], total_len: f64, bus_dist: f64) -> Vec<TrafficCar> {
+fn is_spawn_clear(
+    px: f64,
+    pz: f64,
+    bus: BusState,
+    cars: [TrafficCar],
+    skip_idx: u64,
+    parked: [ParkedCar],
+) -> bool {
+    let bdx = px - bus.x
+    let bdz = pz - bus.z
+    if bdx * bdx + bdz * bdz < 42.0 * 42.0 {
+        return false
+    }
+
+    for j in 0..cars.len() {
+        if j == skip_idx {
+            continue
+        }
+        let other = cars[j]
+        let cdx = px - other.x
+        let cdz = pz - other.z
+        if cdx * cdx + cdz * cdz < 16.0 * 16.0 {
+            return false
+        }
+    }
+
+    for p_i in 0..parked.len() {
+        let pc = parked[p_i]
+        let pdx = px - pc.x
+        let pdz = pz - pc.z
+        if pdx * pdx + pdz * pdz < 11.0 * 11.0 {
+            return false
+        }
+    }
+    true
+}
+
+fn find_clear_route_dist(
+    route: [RoutePoint],
+    total_len: f64,
+    start_rd: f64,
+    step_rd: f64,
+    lane: f64,
+    bus: BusState,
+    cars: [TrafficCar],
+    skip_idx: u64,
+    parked: [ParkedCar],
+) -> Option<f64> {
+    for k in 0..10 {
+        let rd = start_rd + k.to_f64() * step_rd
+        if rd < 12.0 || rd > total_len - 12.0 {
+            continue
+        }
+        let pose = sample_route_at_dist(route, rd, 0)
+        let rx = -pose.fz
+        let rz = pose.fx
+        let px = pose.x + rx * lane
+        let pz = pose.z + rz * lane
+        if is_spawn_clear(px, pz, bus, cars, skip_idx, parked) {
+            return .Some(rd)
+        }
+    }
+    .None
+}
+
+pub fn init_traffic(
+    route: [RoutePoint],
+    total_len: f64,
+    bus: BusState,
+    parked: [ParkedCar],
+) -> Vec<TrafficCar> {
     let cars: Vec<TrafficCar> = []
-    if route.len() < 2 || total_len < 50.0 {
+    if route.len() < 2 || total_len < 100.0 {
         return cars
     }
 
-    let count: u64 = 42
+    let count: u64 = 36
+    let min_span = std.f64.max(12.0, bus.route_dist - 110.0)
+    let max_span = std.f64.min(total_len - 12.0, min_span + 340.0)
+    let span = std.f64.max(40.0, max_span - min_span)
+
     for i in 0..count {
         let dir: i32 = if (i % 2) == 0 { 1 } else { -1 }
         let lane: f64 = if dir > 0 {
@@ -106,11 +180,11 @@ pub fn init_traffic(route: [RoutePoint], total_len: f64, bus_dist: f64) -> Vec<T
             if (i % 4) == 1 { -2.2 } else { -5.0 }
         }
 
-        let offset = -90.0 + (i.to_f64() / count.to_f64()) * 360.0
-        let rd = std.f64.clamp(bus_dist + offset, 15.0, total_len - 15.0)
-        // Avoid spawning right on top of player bus at start
-        if dir > 0 && std.f64.abs(rd - bus_dist) < 22.0 && lane > 0.0 && lane < 3.8 {
-            rd = std.f64.clamp(rd + 28.0, 15.0, total_len - 15.0)
+        let cand = min_span + (i.to_f64() / count.to_f64()) * span
+        let found = find_clear_route_dist(route, total_len, cand, 22.0, lane, bus, cars, 999999, parked)
+        let rd = match found {
+            .Some(v) => v,
+            .None => continue,
         }
 
         let vtype = ((i * 7 + 1) % 5).to_i32()
@@ -136,6 +210,42 @@ pub fn init_traffic(route: [RoutePoint], total_len: f64, bus_dist: f64) -> Vec<T
         cars.push(c)
     }
     cars
+}
+
+pub fn clear_traffic_near_bus(
+    mut cars: Vec<TrafficCar>,
+    route: [RoutePoint],
+    total_len: f64,
+    bus: BusState,
+    parked: [ParkedCar],
+) {
+    if route.len() < 2 || total_len < 100.0 {
+        return
+    }
+    for i in 0..cars.len() {
+        let c = cars[i]
+        let dx = c.x - bus.x
+        let dz = c.z - bus.z
+        if dx * dx + dz * dz < 45.0 * 45.0 {
+            let ahead_cand = bus.route_dist + 80.0 + (i % 7).to_f64() * 24.0
+            let found = find_clear_route_dist(route, total_len, ahead_cand, 22.0, c.base_lane, bus, cars, i, parked)
+            let new_rd = match found {
+                .Some(v) => v,
+                .None => {
+                    let back_cand = bus.route_dist - 80.0 - (i % 5).to_f64() * 22.0
+                    match find_clear_route_dist(route, total_len, back_cand, -22.0, c.base_lane, bus, cars, i, parked) {
+                        .Some(v2) => v2,
+                        .None => c.route_dist,
+                    }
+                },
+            }
+            c.route_dist = new_rd
+            c.lane_offset = c.base_lane
+            c.speed = c.target_speed
+            sync_car_world_pose(mut c, route)
+            cars[i] = c
+        }
+    }
 }
 
 pub fn update_traffic(
@@ -241,18 +351,43 @@ pub fn update_traffic(
         // Advance along route
         c.route_dist += c.direction.to_f64() * c.speed * dt
 
-        // Recycle vehicles out of active window around bus
-        if c.route_dist < bus.route_dist - 140.0 || c.route_dist < 5.0 {
-            c.route_dist = std.f64.clamp(bus.route_dist + 240.0 + (i % 5).to_f64() * 14.0, 20.0, total_len - 15.0)
-            c.speed = c.target_speed
-        } else if c.route_dist > bus.route_dist + 290.0 || c.route_dist > total_len - 5.0 {
-            let spawn_ahead = c.direction < 0
-            if spawn_ahead {
-                c.route_dist = std.f64.clamp(bus.route_dist + 250.0 + (i % 4).to_f64() * 12.0, 20.0, total_len - 15.0)
+        // Recycle vehicles out of active window around bus, strictly clear of bus & other cars
+        let out_behind = c.route_dist < bus.route_dist - 140.0 || c.route_dist < 8.0
+        let out_ahead = c.route_dist > bus.route_dist + 290.0 || c.route_dist > total_len - 8.0
+        if out_behind || out_ahead {
+            let prefer_ahead = out_behind || c.direction < 0
+            let cand1 = if prefer_ahead {
+                bus.route_dist + 215.0 + (i % 5).to_f64() * 14.0
             } else {
-                c.route_dist = std.f64.clamp(bus.route_dist - 110.0 - (i % 4).to_f64() * 10.0, 15.0, total_len - 20.0)
+                bus.route_dist - 105.0 - (i % 5).to_f64() * 12.0
             }
-            c.speed = c.target_speed
+            let step1: f64 = if prefer_ahead { 18.0 } else { -18.0 }
+            let found1 = find_clear_route_dist(route, total_len, cand1, step1, c.base_lane, bus, cars, i, parked)
+            match found1 {
+                .Some(rd) => {
+                    c.route_dist = rd
+                    c.lane_offset = c.base_lane
+                    c.speed = c.target_speed
+                },
+                .None => {
+                    let cand2 = if prefer_ahead {
+                        bus.route_dist - 105.0 - (i % 5).to_f64() * 12.0
+                    } else {
+                        bus.route_dist + 215.0 + (i % 5).to_f64() * 14.0
+                    }
+                    let step2: f64 = if prefer_ahead { -18.0 } else { 18.0 }
+                    match find_clear_route_dist(route, total_len, cand2, step2, c.base_lane, bus, cars, i, parked) {
+                        .Some(rd2) => {
+                            c.route_dist = rd2
+                            c.lane_offset = c.base_lane
+                            c.speed = c.target_speed
+                        },
+                        .None => {
+                            c.speed = 0.0
+                        },
+                    }
+                },
+            }
         }
 
         sync_car_world_pose(mut c, route)
