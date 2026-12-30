@@ -634,9 +634,75 @@ pub struct HudOptions {
     pub show_help: bool
 }
 
+pub fn project_minimap_xy(wx: f64, wz: f64, bus: BusState) -> (i32, i32) {
+    let fx = std.f64.sin(bus.yaw)
+    let fz = std.f64.cos(bus.yaw)
+    let rx = -fz
+    let rz = fx
+    let dx = wx - bus.x
+    let dz = wz - bus.z
+    let fwd = dx * fx + dz * fz
+    let right = dx * rx + dz * rz
+    let scale: f64 = 0.34
+    let sx = std.f64.round(86.0 + right * scale).to_i32()
+    let sy = std.f64.round(634.0 - fwd * scale).to_i32()
+    (sx, sy)
+}
+
+priv fn in_minimap_box(x: i32, y: i32) -> bool {
+    x >= 22 && x <= 150 && y >= 570 && y <= 698
+}
+
+priv fn render_gps_minimap(
+    world: WorldData,
+    bus: BusState,
+    traffic: [TrafficCar],
+    trip: TripState,
+) needs { Rl } {
+    Rl.draw_rect(18, 566, 136, 136, 12, 14, 18, 175)
+    Rl.draw_rect(18, 566, 136, 1, 68, 74, 84, 160)
+
+    if world.route.len() > 1 {
+        let n_segs = world.route.len() - 1
+        let lo: u64 = if bus.seg_idx > 14 { bus.seg_idx - 14 } else { 0 }
+        let hi_raw = bus.seg_idx + 42
+        let hi: u64 = if hi_raw < n_segs { hi_raw } else { n_segs }
+        for i in lo..hi {
+            let p1 = world.route[i]
+            let p2 = world.route[i + 1]
+            let (x1, y1) = project_minimap_xy(p1.x, p1.z, bus)
+            let (x2, y2) = project_minimap_xy(p2.x, p2.z, bus)
+            if in_minimap_box(x1, y1) && in_minimap_box(x2, y2) {
+                Rl.draw_line2d(x1, y1, x2, y2, 136, 144, 158, 220)
+            }
+        }
+    }
+
+    for i in 0..traffic.len() {
+        let tc = traffic[i]
+        let (tx, ty) = project_minimap_xy(tc.x, tc.z, bus)
+        if in_minimap_box(tx, ty) {
+            Rl.draw_rect(tx - 1, ty - 1, 3, 3, 165, 175, 190, 170)
+        }
+    }
+
+    if !trip.trip_finished && trip.next_stop_idx < world.stops.len() {
+        let st = world.stops[trip.next_stop_idx]
+        let (sx, sy) = project_minimap_xy(st.x, st.z, bus)
+        let cx = std.num.clamp(sx, 24, 148)
+        let cy = std.num.clamp(sy, 572, 696)
+        Rl.draw_rect(cx - 3, cy - 3, 6, 6, 232, 176, 48, 245)
+    }
+
+    // Bus heading icon at center (86, 634)
+    Rl.draw_rect(83, 630, 6, 9, 244, 246, 250, 255)
+    Rl.draw_rect(85, 627, 2, 3, 244, 246, 250, 255)
+}
+
 pub fn render_hud(
     world: WorldData,
     bus: BusState,
+    traffic: [TrafficCar],
     trip: TripState,
     opts: HudOptions,
     time_hours: f64,
@@ -645,6 +711,8 @@ pub fn render_hud(
     if !opts.show_hud {
         return
     }
+
+    render_gps_minimap(world, bus, traffic, trip)
 
     // Top-left: single clean smoked route/stop strip (no heavy borders)
     Rl.draw_rect(18, 16, 460, 32, 14, 16, 20, 165)
@@ -693,6 +761,9 @@ pub fn render_hud(
 
     let g_txt = gear_label(bus.gear)
     Rl.draw_text(std.bytes.of_str(g_txt), 1206, 626, 24, 226, 178, 52, 255)
+    if bus.harsh_g_timer > 0.05 {
+        Rl.draw_text(std.bytes.of_str("G"), 1184, 632, 15, 232, 142, 48, 245)
+    }
 
     // Subtle 3px RPM bar
     let rpm_frac = std.f64.clamp((bus.rpm - 650.0) / 1600.0, 0.0, 1.0)
@@ -723,10 +794,10 @@ pub fn render_hud(
 
     // Optional quiet key hint bar toggled via F2 (off by default)
     if opts.show_help {
-        Rl.draw_rect(18, 676, 640, 26, 12, 14, 18, 170)
+        Rl.draw_rect(168, 676, 840, 26, 12, 14, 18, 170)
         Rl.draw_text(
-            std.bytes.of_str("W/S: Gaz-Fren | A/D: Direksiyon | SPACE: El Freni | C: Kamera | Q/E: Sinyal | H: Korna | N: Durak | F1: HUD"),
-            28,
+            std.bytes.of_str("W/S: Gaz-Fren | A/D: Yon | SPACE: Fren | C: Kamera | T: Saat | Q/E: Sinyal | H: Korna | N: Durak | F1: HUD"),
+            178,
             683,
             12,
             175,

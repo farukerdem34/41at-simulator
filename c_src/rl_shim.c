@@ -1463,6 +1463,10 @@ void rl_draw_rect_lines(int32_t x, int32_t y, int32_t w, int32_t h, uint8_t r, u
     DrawRectangleLines((int)x, (int)y, (int)w, (int)h, make_color(r, g, b, a));
 }
 
+void rl_draw_line2d(int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    DrawLine((int)x1, (int)y1, (int)x2, (int)y2, make_color(r, g, b, a));
+}
+
 void rl_draw_text(const uint8_t *ptr, size_t len, int32_t x, int32_t y, int32_t font_size, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     char buf[512];
     copy_cstr(ptr, len, buf, sizeof(buf));

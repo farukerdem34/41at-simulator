@@ -256,7 +256,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             }
             Rl.begin_drawing()
             render_world_scene(world, bus, cam, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, landmarks, rain_drops, trip, atmo, is_wet, sim_time, bus_model)
-            render_hud(world, bus, trip, hud_opts, time_hours, sim_time)
+            render_hud(world, bus, traffic_cars, trip, hud_opts, time_hours, sim_time)
             Rl.end_drawing()
         }
 

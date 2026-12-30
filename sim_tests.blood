@@ -361,3 +361,13 @@ test "folding door animation and ride comfort telemetry" {
     assert bus.comfort_score < 100.0
     assert bus.harsh_g_timer > 0.5
 }
+
+test "heading-up GPS minimap projection places ahead points above center" {
+    let bus = make_bus_state(0.0, 100.0, 0.0, 0.0)
+    let (ax, ay) = project_minimap_xy(0.0, 100.0, bus)
+    let (rx, ry) = project_minimap_xy(-50.0, 0.0, bus)
+    assert ax == 86
+    assert ay < 634
+    assert rx > 86
+    assert ry == 634
+}
