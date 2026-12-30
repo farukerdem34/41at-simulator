@@ -1,11 +1,14 @@
 namespace at_sim
 
 test "parse route sample" {
-    let sample = "# x y z\n0.00 114.00 0.00\n3.00 114.50 4.00\n"
+    let sample = "# x y z\n0.00 114.00 0.00\n0.00 114.50 10.00\n10.00 115.00 10.00\n"
     let pts = parse_route_text(sample)?
-    assert pts.len() == 2
+    assert pts.len() == 3
     assert pts[0].y > 113.9
-    assert pts[1].cum_dist > 4.9 && pts[1].cum_dist < 5.1
+    assert pts[1].cum_dist > 9.9 && pts[1].cum_dist < 10.1
+    // Corner vertex 1 has smooth unit miter normal (~45 deg)
+    let mlen = std.f64.sqrt(pts[1].rx * pts[1].rx + pts[1].rz * pts[1].rz)
+    assert mlen > 0.99 && mlen < 1.01
 }
 
 test "parse stops and buildings sample" {

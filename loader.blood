@@ -22,7 +22,41 @@ pub fn parse_route_text(content: str) -> Vec<RoutePoint> fails { std.Malformed }
             let dz = z - prev.z
             cum += std.f64.sqrt(dx * dx + dz * dz)
         }
-        pts.push(RoutePoint { x: x, y: y, z: z, cum_dist: cum })
+        pts.push(RoutePoint { x: x, y: y, z: z, cum_dist: cum, rx: 1.0, rz: 0.0 })
+    }
+
+    // Compute smooth averaged right-hand miter normals at every vertex so road ribbons join seamlessly
+    if pts.len() >= 2 {
+        let n = pts.len()
+        for i in 0..n {
+            let sx: f64 = 0.0
+            let sz: f64 = 0.0
+            if i > 0 {
+                let dx = pts[i].x - pts[i - 1].x
+                let dz = pts[i].z - pts[i - 1].z
+                let len = std.f64.sqrt(dx * dx + dz * dz)
+                if len > 0.01 {
+                    sx += -dz / len
+                    sz += dx / len
+                }
+            }
+            if i + 1 < n {
+                let dx = pts[i + 1].x - pts[i].x
+                let dz = pts[i + 1].z - pts[i].z
+                let len = std.f64.sqrt(dx * dx + dz * dz)
+                if len > 0.01 {
+                    sx += -dz / len
+                    sz += dx / len
+                }
+            }
+            let slen = std.f64.sqrt(sx * sx + sz * sz)
+            let p = pts[i]
+            if slen > 0.01 {
+                p.rx = sx / slen
+                p.rz = sz / slen
+            }
+            pts[i] = p
+        }
     }
     pts
 }

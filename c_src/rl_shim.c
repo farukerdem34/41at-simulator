@@ -308,6 +308,78 @@ static void draw_road_strip_xz(
     );
 }
 
+static void draw_ribbon_strip(
+    float x1, float y1, float z1, float rx1, float rz1,
+    float x2, float y2, float z2, float rx2, float rz2,
+    float off_a, float off_b, float dy_a, float dy_b,
+    uint8_t r, uint8_t g, uint8_t b
+) {
+    draw_quad_xz(
+        x1 + rx1 * off_a, y1 + dy_a, z1 + rz1 * off_a,
+        x1 + rx1 * off_b, y1 + dy_b, z1 + rz1 * off_b,
+        x2 + rx2 * off_b, y2 + dy_b, z2 + rz2 * off_b,
+        x2 + rx2 * off_a, y2 + dy_a, z2 + rz2 * off_a,
+        r, g, b, 255
+    );
+}
+
+// Non-overlapping, miter-joined road cross section: zero Z-fighting and zero corner gaps.
+void rl_draw_road_ribbon_seg(
+    float x1, float y1, float z1, float rx1, float rz1,
+    float x2, float y2, float z2, float rx2, float rz2,
+    float half_width, bool draw_dash, bool is_wet
+) {
+    uint8_t ar = is_wet ? 36 : 56;
+    uint8_t ag = is_wet ? 39 : 59;
+    uint8_t ab = is_wet ? 45 : 65;
+
+    uint8_t yr = 216, yg = 172, yb = 34;
+    uint8_t wr = draw_dash ? 222 : ar;
+    uint8_t wg = draw_dash ? 225 : ag;
+    uint8_t wb = draw_dash ? 228 : ab;
+
+    float lane_mid = half_width * 0.5f;
+    float d_lo = lane_mid - 0.11f;
+    float d_hi = lane_mid + 0.11f;
+    float ay = 0.02f;
+
+    // Left terrain embankment skirt (-92m .. -10.6m)
+    uint8_t er = is_wet ? 60 : 80;
+    uint8_t eg = is_wet ? 80 : 104;
+    uint8_t eb = is_wet ? 54 : 68;
+    float sw_outer = half_width + 3.4f;
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -92.0f, -sw_outer, -7.5f, 0.16f, er, eg, eb);
+
+    // Left sidewalk & sloped 3D granite curb
+    uint8_t sr = is_wet ? 114 : 148;
+    uint8_t sg = is_wet ? 117 : 150;
+    uint8_t sb = is_wet ? 122 : 153;
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -sw_outer, -half_width - 0.30f, 0.16f, 0.16f, sr, sg, sb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -half_width - 0.30f, -half_width, 0.16f, ay, 118, 120, 126);
+
+    // Left carriageway (strictly partitioned bands, zero overlap)
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -half_width, -d_hi, ay, ay, ar, ag, ab);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -d_hi, -d_lo, ay, ay, wr, wg, wb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -d_lo, -0.22f, ay, ay, ar, ag, ab);
+
+    // Double yellow center line (strictly partitioned)
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -0.22f, -0.07f, ay, ay, yr, yg, yb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -0.07f,  0.07f, ay, ay, ar, ag, ab);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2,  0.07f,  0.22f, ay, ay, yr, yg, yb);
+
+    // Right carriageway (strictly partitioned bands, zero overlap)
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2,  0.22f,  d_lo, ay, ay, ar, ag, ab);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2,  d_lo,  d_hi, ay, ay, wr, wg, wb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2,  d_hi,  half_width, ay, ay, ar, ag, ab);
+
+    // Right sloped 3D granite curb & sidewalk
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, half_width, half_width + 0.30f, ay, 0.16f, 118, 120, 126);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, half_width + 0.30f, sw_outer, 0.16f, 0.16f, sr, sg, sb);
+
+    // Right terrain embankment skirt (+10.6m .. +92m)
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, sw_outer, 92.0f, 0.16f, -7.5f, er, eg, eb);
+}
+
 void rl_draw_road_segment_v2(
     float x1, float y1, float z1,
     float x2, float y2, float z2,

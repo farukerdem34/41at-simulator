@@ -294,15 +294,15 @@ pub fn render_world_scene(
         fovy,
     )
 
-    // Local ground plane under bus
+    // Distant valley base plane safely below Istanbul's lowest route altitude (0m) so downhill roads never clip
     if is_wet {
-        Rl.draw_plane(bus.x.to_f32(), (bus.y - 2.2).to_f32(), bus.z.to_f32(), 1100.0, 1100.0, 62, 86, 56, 255)
+        Rl.draw_plane(bus.x.to_f32(), -18.0, bus.z.to_f32(), 1400.0, 1400.0, 54, 74, 50, 255)
     } else {
-        Rl.draw_plane(bus.x.to_f32(), (bus.y - 2.2).to_f32(), bus.z.to_f32(), 1100.0, 1100.0, 82, 118, 70, 255)
+        Rl.draw_plane(bus.x.to_f32(), -18.0, bus.z.to_f32(), 1400.0, 1400.0, 72, 102, 62, 255)
     }
 
-    // Two-way Istanbul avenue segments within 420m of bus
-    let cull_road2: f64 = 420.0 * 420.0
+    // Miter-joined, Z-fighting-free two-way Istanbul avenue within 460m of bus
+    let cull_road2: f64 = 460.0 * 460.0
     if world.route.len() > 1 {
         for i in 0..(world.route.len() - 1) {
             let p1 = world.route[i]
@@ -310,14 +310,19 @@ pub fn render_world_scene(
             let dx = p1.x - bus.x
             let dz = p1.z - bus.z
             if dx * dx + dz * dz <= cull_road2 {
-                let draw_dash = (i % 2) == 0
-                Rl.draw_road_segment_v2(
+                let dash_bucket = (p1.cum_dist / 8.0).to_i64()
+                let draw_dash = (dash_bucket % 2) == 0
+                Rl.draw_road_ribbon_seg(
                     p1.x.to_f32(),
                     p1.y.to_f32(),
                     p1.z.to_f32(),
+                    p1.rx.to_f32(),
+                    p1.rz.to_f32(),
                     p2.x.to_f32(),
                     p2.y.to_f32(),
                     p2.z.to_f32(),
+                    p2.rx.to_f32(),
+                    p2.rz.to_f32(),
                     7.2,
                     draw_dash,
                     is_wet,

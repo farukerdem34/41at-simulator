@@ -51,6 +51,7 @@ pub extern service Rl {
     fn draw_line3d(x1: f32, y1: f32, z1: f32, x2: f32, y2: f32, z2: f32, r: u8, g: u8, b: u8, a: u8) = "rl_draw_line3d"
     fn draw_road_quad(x1: f32, y1: f32, z1: f32, x2: f32, y2: f32, z2: f32, half_width: f32, draw_dash: bool) = "rl_draw_road_quad"
     fn draw_road_segment_v2(x1: f32, y1: f32, z1: f32, x2: f32, y2: f32, z2: f32, half_width: f32, draw_dash: bool, is_wet: bool) = "rl_draw_road_segment_v2"
+    fn draw_road_ribbon_seg(x1: f32, y1: f32, z1: f32, rx1: f32, rz1: f32, x2: f32, y2: f32, z2: f32, rx2: f32, rz2: f32, half_width: f32, draw_dash: bool, is_wet: bool) = "rl_draw_road_ribbon_seg"
     fn draw_apartment_detailed(x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, r: u8, g: u8, b: u8, seed: i32) = "rl_draw_apartment_detailed"
     fn draw_mosque_detailed(x: f32, y: f32, z: f32, w: f32, h: f32, d: f32) = "rl_draw_mosque_detailed"
     fn draw_bus_shelter(x: f32, y: f32, z: f32, yaw_deg: f32, is_major: bool) = "rl_draw_bus_shelter"

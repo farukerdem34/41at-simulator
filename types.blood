@@ -6,6 +6,8 @@ pub struct RoutePoint {
     pub y: f64
     pub z: f64
     pub cum_dist: f64
+    pub rx: f64
+    pub rz: f64
 }
 
 pub struct Stop {
