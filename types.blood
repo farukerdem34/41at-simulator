@@ -69,6 +69,10 @@ pub struct BusState {
     pub headlights_on: bool
     pub braking: bool
     pub passengers_onboard: i32
+    pub door_anim: f64
+    pub akbil_flash: f64
+    pub comfort_score: f64
+    pub harsh_g_timer: f64
 }
 
 pub struct CameraState {
@@ -109,6 +113,9 @@ pub struct AudioHandles {
     pub kapi: i32
     pub korna: i32
     pub anons: i32
+    pub air_brake: i32
+    pub blinker: i32
+    pub thud: i32
 }
 
 @derive(Copy)

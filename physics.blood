@@ -165,6 +165,10 @@ pub fn make_bus_state(x: f64, y: f64, z: f64, yaw: f64) -> BusState {
         headlights_on: false,
         braking: false,
         passengers_onboard: 14,
+        door_anim: 0.0,
+        akbil_flash: 0.0,
+        comfort_score: 100.0,
+        harsh_g_timer: 0.0,
     }
 }
 
@@ -384,7 +388,7 @@ pub fn step_bus_physics(
     bus.susp_vel += susp_acc * dt
     bus.susp_y += bus.susp_vel * dt
 
-    // Wipers phase
+    // Wipers phase & door folding animation & Akbil LED fade
     if bus.wipers_on || input.is_wet {
         bus.wiper_phase += dt * 3.8
     } else {
@@ -394,6 +398,20 @@ pub fn step_bus_physics(
         } else {
             bus.wiper_phase = 0.0
         }
+    }
+
+    let door_target: f64 = if bus.doors_open { 1.0 } else { 0.0 }
+    bus.door_anim += (door_target - bus.door_anim) * (1.0 - std.f64.exp(-7.0 * dt))
+    bus.akbil_flash = std.f64.max(0.0, bus.akbil_flash - dt * 1.8)
+
+    // Track passenger ride comfort & sudden G-force events
+    let total_g = std.f64.sqrt(body_accel * body_accel + a_lat * a_lat) / 9.81
+    if total_g > 0.42 {
+        bus.comfort_score = std.f64.max(0.0, bus.comfort_score - (total_g - 0.42) * 14.0 * dt)
+        bus.harsh_g_timer = 1.4
+    } else {
+        bus.comfort_score = std.f64.min(100.0, bus.comfort_score + 1.2 * dt)
+        bus.harsh_g_timer = std.f64.max(0.0, bus.harsh_g_timer - dt)
     }
 }
 

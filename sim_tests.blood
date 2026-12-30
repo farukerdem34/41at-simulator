@@ -327,3 +327,37 @@ test "generate Istanbul landmarks along 41AT route" {
         assert lm.waters.len() >= 1
     }
 }
+
+test "folding door animation and ride comfort telemetry" {
+    let route = parse_route_text("0.0 100.0 0.0\n0.0 100.0 400.0\n")?
+    let bus = make_bus_state(0.0, 100.0, 0.0, 0.0)
+    bus.doors_open = true
+    let idle = DriveInput {
+        throttle_pedal: 0.0,
+        brake_pedal: 0.0,
+        steer_cmd: 0.0,
+        handbrake: false,
+        is_wet: false,
+        reverse_req: false,
+    }
+    for _i in 0..25 {
+        step_bus_physics(mut bus, route, idle, 0.04)
+    }
+    assert bus.door_anim > 0.90
+
+    bus.doors_open = false
+    bus.speed = 16.0
+    let slam = DriveInput {
+        throttle_pedal: 0.0,
+        brake_pedal: 1.0,
+        steer_cmd: 0.0,
+        handbrake: true,
+        is_wet: false,
+        reverse_req: false,
+    }
+    for _i in 0..10 {
+        step_bus_physics(mut bus, route, slam, 0.05)
+    }
+    assert bus.comfort_score < 100.0
+    assert bus.harsh_g_timer > 0.5
+}

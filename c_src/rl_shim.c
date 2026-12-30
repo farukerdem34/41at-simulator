@@ -1073,6 +1073,7 @@ void rl_draw_cockpit(
     float cx, float cy, float cz,
     float yaw_deg, float pitch_deg, float roll_deg,
     float steer_wheel_deg, float wiper_phase,
+    float speed_kmh, float rpm, float door_anim, float akbil_flash,
     bool left_sig, bool right_sig, bool doors_open, bool is_wet, double sim_time
 ) {
     rlPushMatrix();
@@ -1086,15 +1087,31 @@ void rl_draw_cockpit(
     DrawCube((Vector3){ 0.36f, 1.48f, 5.18f }, 1.65f, 0.24f, 0.62f, make_color(44, 48, 54, 255));
     // Driver instrument binnacle hood (+X is left/driver side)
     DrawCube((Vector3){ 0.76f, 1.64f, 5.16f }, 0.56f, 0.14f, 0.32f, make_color(28, 30, 35, 255));
-    // Subtle backlit cluster screen
-    DrawCube((Vector3){ 0.76f, 1.56f, 5.01f }, 0.44f, 0.16f, 0.04f, make_color(18, 28, 42, 255));
+    // Subtle backlit cluster backing
+    DrawCube((Vector3){ 0.76f, 1.56f, 5.01f }, 0.46f, 0.17f, 0.03f, make_color(16, 20, 26, 255));
+
+    // Live analog speedometer (left dial, 0..100 km/h) & tachometer (right dial, 0..2500 RPM)
+    float spd_frac = fmaxf(0.0f, fminf(1.0f, fabsf(speed_kmh) / 100.0f));
+    float rpm_frac = fmaxf(0.0f, fminf(1.0f, rpm / 2500.0f));
+    float dial_x[2] = { 0.87f, 0.65f };
+    float dial_f[2] = { spd_frac, rpm_frac };
+    for (int d = 0; d < 2; d++) {
+        float dx = dial_x[d];
+        float dy = 1.56f;
+        float dz = 4.992f;
+        DrawCylinderEx((Vector3){ dx, dy, dz }, (Vector3){ dx, dy, dz - 0.006f }, 0.068f, 0.068f, 14, make_color(24, 28, 34, 255));
+        float ang = -2.20f + dial_f[d] * 4.40f;
+        float nx = -sinf(ang) * 0.056f;
+        float ny = cosf(ang) * 0.056f;
+        DrawCylinderEx((Vector3){ dx, dy, dz - 0.008f }, (Vector3){ dx + nx, dy + ny, dz - 0.008f }, 0.006f, 0.003f, 6, make_color(235, 82, 52, 255));
+    }
 
     bool blink_on = sin(sim_time * 7.5) > 0.0;
     if (left_sig && blink_on) {
-        DrawCube((Vector3){ 0.90f, 1.60f, 4.99f }, 0.04f, 0.03f, 0.02f, make_color(45, 225, 95, 255));
+        DrawCube((Vector3){ 0.94f, 1.61f, 4.985f }, 0.03f, 0.025f, 0.02f, make_color(45, 225, 95, 255));
     }
     if (right_sig && blink_on) {
-        DrawCube((Vector3){ 0.62f, 1.60f, 4.99f }, 0.04f, 0.03f, 0.02f, make_color(45, 225, 95, 255));
+        DrawCube((Vector3){ 0.58f, 1.61f, 4.985f }, 0.03f, 0.025f, 0.02f, make_color(45, 225, 95, 255));
     }
     if (doors_open) {
         DrawCube((Vector3){ 0.50f, 1.52f, 4.95f }, 0.05f, 0.04f, 0.03f, make_color(235, 70, 50, 255));
@@ -1110,12 +1127,29 @@ void rl_draw_cockpit(
     // Cabin ceiling & side window sills (so looking left/right shows real bus interior)
     DrawCube((Vector3){ 0.0f, 3.16f, 3.40f }, 2.50f, 0.08f, 4.20f, make_color(210, 212, 216, 255));
     DrawCube((Vector3){ 1.26f, 1.38f, 4.20f }, 0.08f, 0.55f, 2.40f, make_color(48, 52, 58, 255));
-    DrawCube((Vector3){ -1.26f, 1.38f, 4.20f }, 0.08f, 0.55f, 2.40f, make_color(48, 52, 58, 255));
+    DrawCube((Vector3){ -1.26f, 1.38f, 3.60f }, 0.08f, 0.55f, 1.20f, make_color(48, 52, 58, 255));
+
+    // Folding 2-leaf right front passenger door (-X side)
+    float leaf_ang = door_anim * 82.0f;
+    rlPushMatrix();
+    rlTranslatef(-1.24f, 1.95f, 5.18f);
+    rlRotatef(-leaf_ang, 0.0f, 1.0f, 0.0f);
+    DrawCube((Vector3){ 0.0f, 0.0f, -0.22f }, 0.05f, 1.95f, 0.42f, make_color(238, 192, 28, 255));
+    DrawCube((Vector3){ 0.0f, 0.22f, -0.22f }, 0.06f, 1.15f, 0.32f, make_color(110, 145, 170, 150));
+    rlPopMatrix();
+
+    rlPushMatrix();
+    rlTranslatef(-1.24f, 1.95f, 4.30f);
+    rlRotatef(leaf_ang, 0.0f, 1.0f, 0.0f);
+    DrawCube((Vector3){ 0.0f, 0.0f, 0.22f }, 0.05f, 1.95f, 0.42f, make_color(238, 192, 28, 255));
+    DrawCube((Vector3){ 0.0f, 0.22f, 0.22f }, 0.06f, 1.15f, 0.32f, make_color(110, 145, 170, 150));
+    rlPopMatrix();
 
     // Yellow handrail & Istanbulkart / Akbil validator near right front door (-X side)
     DrawCylinderEx((Vector3){ -0.68f, 1.0f, 4.82f }, (Vector3){ -0.68f, 2.95f, 4.82f }, 0.025f, 0.025f, 8, make_color(240, 192, 24, 255));
     DrawCube((Vector3){ -0.76f, 1.62f, 4.82f }, 0.16f, 0.24f, 0.14f, make_color(242, 190, 22, 255));
-    DrawCube((Vector3){ -0.76f, 1.66f, 4.74f }, 0.10f, 0.08f, 0.02f, make_color(60, 195, 225, 255));
+    Color ak_col = (akbil_flash > 0.05f) ? make_color(45, 255, 110, 255) : make_color(60, 195, 225, 255);
+    DrawCube((Vector3){ -0.76f, 1.66f, 4.74f }, 0.10f, 0.08f, 0.02f, ak_col);
 
     // Left & Right exterior wing mirrors visible from driver seat
     // Left mirror (+X)
@@ -1328,6 +1362,82 @@ int32_t rl_gen_horn_sound(void) {
     g_sound_used[slot] = true;
     free(samples);
     return (int32_t)slot;
+}
+
+static int32_t register_wave_samples(int16_t *samples, unsigned int frames, unsigned int sample_rate) {
+    int slot = -1;
+    for (int i = 0; i < MAX_SOUNDS; i++) {
+        if (!g_sound_used[i]) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        free(samples);
+        return -1;
+    }
+    Wave w = { 0 };
+    w.frameCount = frames;
+    w.sampleRate = sample_rate;
+    w.sampleSize = 16;
+    w.channels = 1;
+    w.data = samples;
+    g_sounds[slot] = LoadSoundFromWave(w);
+    g_sound_used[slot] = true;
+    free(samples);
+    return (int32_t)slot;
+}
+
+int32_t rl_gen_air_brake_sound(void) {
+    if (!g_audio_ready) return -1;
+    const unsigned int sr = 44100;
+    const unsigned int frames = (unsigned int)(sr * 0.36f);
+    int16_t *samples = (int16_t *)malloc((size_t)frames * sizeof(int16_t));
+    if (!samples) return -1;
+    uint32_t rng = 0x13579BDFu;
+    float lp = 0.0f;
+    for (unsigned int i = 0; i < frames; i++) {
+        float t = (float)i / (float)sr;
+        rng = rng * 1664525u + 1013904223u;
+        float white = ((float)((int32_t)(rng >> 16) - 32768)) / 32768.0f;
+        lp = lp * 0.55f + white * 0.45f;
+        float hp = white - lp * 0.65f;
+        float env = (t < 0.015f) ? (t / 0.015f) : expf(-(t - 0.015f) * 9.5f);
+        samples[i] = (int16_t)(hp * env * 9500.0f);
+    }
+    return register_wave_samples(samples, frames, sr);
+}
+
+int32_t rl_gen_blinker_sound(void) {
+    if (!g_audio_ready) return -1;
+    const unsigned int sr = 44100;
+    const unsigned int frames = (unsigned int)(sr * 0.055f);
+    int16_t *samples = (int16_t *)malloc((size_t)frames * sizeof(int16_t));
+    if (!samples) return -1;
+    for (unsigned int i = 0; i < frames; i++) {
+        float t = (float)i / (float)sr;
+        float env = expf(-t * 95.0f);
+        float sig = sinf(2.0f * 3.14159265f * 1350.0f * t) * 0.7f + sinf(2.0f * 3.14159265f * 680.0f * t) * 0.3f;
+        samples[i] = (int16_t)(sig * env * 7200.0f);
+    }
+    return register_wave_samples(samples, frames, sr);
+}
+
+int32_t rl_gen_thud_sound(void) {
+    if (!g_audio_ready) return -1;
+    const unsigned int sr = 44100;
+    const unsigned int frames = (unsigned int)(sr * 0.25f);
+    int16_t *samples = (int16_t *)malloc((size_t)frames * sizeof(int16_t));
+    if (!samples) return -1;
+    for (unsigned int i = 0; i < frames; i++) {
+        float t = (float)i / (float)sr;
+        float freq = 82.0f - t * 140.0f;
+        if (freq < 38.0f) freq = 38.0f;
+        float env = expf(-t * 14.0f);
+        float sig = sinf(2.0f * 3.14159265f * freq * t);
+        samples[i] = (int16_t)(sig * env * 16500.0f);
+    }
+    return register_wave_samples(samples, frames, sr);
 }
 
 void rl_play_sound(int32_t handle) {
