@@ -87,6 +87,25 @@ pub struct AudioHandles {
     pub anons: i32
 }
 
+@derive(Copy)
+pub struct TripState {
+    pub next_stop_idx: u64
+    pub stops_completed: u64
+    pub boarding: bool
+    pub boarding_timer: f64
+    pub boarding_duration: f64
+    pub akbil_beeped: bool
+    pub trip_finished: bool
+    pub dist_to_stop: f64
+}
+
+@derive(Copy)
+pub struct StopEvents {
+    pub play_door: bool
+    pub play_akbil: bool
+    pub completed_stop: bool
+}
+
 pub struct WorldData {
     pub route: Vec<RoutePoint>
     pub stops: Vec<Stop>

@@ -208,6 +208,7 @@ pub fn render_world_scene(
     cam: CameraState,
     cars: [ParkedCar],
     drops: [RainDrop],
+    trip: TripState,
     is_wet: bool,
     sim_time: f64,
     bus_model_handle: i32,
@@ -259,7 +260,7 @@ pub fn render_world_scene(
         }
     }
 
-    // Stops within 320m
+    // Stops within 320m + active target stop beacon
     let cull_stop2: f64 = 320.0 * 320.0
     for i in 0..world.stops.len() {
         let s = world.stops[i]
@@ -267,6 +268,11 @@ pub fn render_world_scene(
         let dz = s.z - bus.z
         if dx * dx + dz * dz <= cull_stop2 {
             draw_iett_stop(s)
+            if !trip.trip_finished && i == trip.next_stop_idx {
+                let pulse = (std.f64.sin(sim_time * 4.0) * 0.4 + 0.6).to_f32()
+                let beacon_y = s.y.to_f32() + 5.0 + pulse
+                Rl.draw_cylinder(s.x.to_f32(), beacon_y, s.z.to_f32(), 0.05, 0.75, 1.4, 8, 46, 224, 102, 230)
+            }
         }
     }
 
@@ -331,4 +337,125 @@ pub fn render_world_scene(
     }
 
     Rl.end_mode3d()
+}
+
+pub fn to_ascii_tr(s: str) -> str {
+    let out = s.replace("ç", "c")
+    out = out.replace("Ç", "C")
+    out = out.replace("ğ", "g")
+    out = out.replace("Ğ", "G")
+    out = out.replace("ı", "i")
+    out = out.replace("İ", "I")
+    out = out.replace("ö", "o")
+    out = out.replace("Ö", "O")
+    out = out.replace("ş", "s")
+    out = out.replace("Ş", "S")
+    out = out.replace("ü", "u")
+    out = out.replace("Ü", "U")
+    out = out.replace("→", "->")
+    out
+}
+
+pub fn fmt_fixed_1(val: f64) -> str {
+    let neg = val < 0.0
+    let abs_v = if neg { -val } else { val }
+    let tenths = std.f64.round(abs_v * 10.0).to_i64()
+    let whole = tenths / 10
+    let frac = tenths % 10
+    let prefix = if neg && tenths > 0 { "-" } else { "" }
+    "${prefix}${whole}.${frac}"
+}
+
+pub fn fmt_distance(meters: f64) -> str {
+    if meters >= 1000.0 {
+        let km = fmt_fixed_1(meters / 1000.0)
+        "${km} km"
+    } else {
+        let m = std.f64.round(meters).to_i64()
+        "${m} m"
+    }
+}
+
+pub fn render_hud(
+    world: WorldData,
+    bus: BusState,
+    trip: TripState,
+    is_wet: bool,
+) needs { Rl } {
+    // Top-left panel: Route, Speed, Slope %, Altitude
+    Rl.draw_rect(16, 16, 340, 128, 16, 22, 32, 205)
+    Rl.draw_rect_lines(16, 16, 340, 128, 245, 198, 28, 255)
+    Rl.draw_text(std.bytes.of_str("41AT AYAZAGA -> DAVUTPASA YTU"), 28, 26, 16, 245, 198, 28, 255)
+
+    let kmh = std.f64.round(std.f64.abs(bus.speed) * 3.6).to_i64()
+    let speed_txt = "Hiz: ${kmh} km/s"
+    Rl.draw_text(std.bytes.of_str(speed_txt), 28, 52, 24, 248, 250, 252, 255)
+
+    let slope_sign = if bus.slope_pct >= 0.05 { "+" } else { "" }
+    let slope_s = fmt_fixed_1(bus.slope_pct)
+    let slope_txt = "Egim: ${slope_sign}${slope_s}%"
+    let sr: u8 = if bus.slope_pct > 2.5 { 255 } else if bus.slope_pct < -2.5 { 110 } else { 220 }
+    let sg: u8 = if bus.slope_pct > 2.5 { 145 } else if bus.slope_pct < -2.5 { 225 } else { 230 }
+    let sb: u8 = if bus.slope_pct > 2.5 { 80 } else if bus.slope_pct < -2.5 { 255 } else { 240 }
+    Rl.draw_text(std.bytes.of_str(slope_txt), 28, 86, 18, sr, sg, sb, 255)
+
+    let alt_m = std.f64.round(bus.y).to_i64()
+    let alt_txt = "Rakim: ${alt_m} m"
+    Rl.draw_text(std.bytes.of_str(alt_txt), 28, 112, 18, 195, 208, 222, 255)
+
+    // Top-right panel: Istanbul Live Weather & Grip
+    Rl.draw_rect(924, 16, 340, 120, 16, 22, 32, 205)
+    Rl.draw_rect_lines(924, 16, 340, 120, 100, 155, 215, 255)
+
+    let w_label = to_ascii_tr(world.weather.label)
+    let temp_s = fmt_fixed_1(world.weather.temp_c)
+    let w_line1 = "Hava: ${w_label} (${temp_s} C)"
+    Rl.draw_text(std.bytes.of_str(w_line1), 936, 28, 18, 240, 244, 248, 255)
+
+    let precip_s = fmt_fixed_1(world.weather.precip_mm)
+    let wind_s = fmt_fixed_1(world.weather.wind_kmh)
+    let w_line2 = "Yagis: ${precip_s} mm | Ruzgar: ${wind_s} km/s"
+    Rl.draw_text(std.bytes.of_str(w_line2), 936, 56, 16, 185, 205, 225, 255)
+
+    if is_wet {
+        Rl.draw_text(std.bytes.of_str("Zemin: ISLAK (Fren x0.55) [R]"), 936, 86, 16, 125, 205, 255, 255)
+    } else {
+        Rl.draw_text(std.bytes.of_str("Zemin: KURU [R: Yagmur Testi]"), 936, 86, 16, 145, 232, 165, 255)
+    }
+
+    // Bottom-center panel: Next Stop, Distance, Boarding Progress
+    Rl.draw_rect(330, 594, 620, 110, 16, 22, 32, 212)
+    Rl.draw_rect_lines(330, 594, 620, 110, 245, 198, 28, 255)
+
+    let total_stops = world.stops.len()
+    if trip.trip_finished || trip.next_stop_idx >= total_stops {
+        Rl.draw_text(std.bytes.of_str("SEFER TAMAMLANDI - DAVUTPASA YTU!"), 360, 620, 22, 85, 238, 125, 255)
+        let done_txt = "Tamamlanan Durak: ${trip.stops_completed} / ${total_stops}"
+        Rl.draw_text(std.bytes.of_str(done_txt), 360, 656, 18, 230, 235, 240, 255)
+    } else {
+        let stop = world.stops[trip.next_stop_idx]
+        let stop_name = to_ascii_tr(stop.name)
+        let next_txt = "Sonraki Durak: ${stop_name}"
+        Rl.draw_text(std.bytes.of_str(next_txt), 346, 606, 20, 255, 224, 95, 255)
+
+        let dist_txt = fmt_distance(trip.dist_to_stop)
+        let info_txt = "Kalan: ${dist_txt}   |   Durak: ${trip.stops_completed}/${total_stops}"
+        Rl.draw_text(std.bytes.of_str(info_txt), 346, 636, 18, 232, 238, 244, 255)
+
+        if trip.boarding {
+            let rem_s = fmt_fixed_1(trip.boarding_timer)
+            let b_txt = "Yolcu Inis/Binis... ${rem_s}s"
+            Rl.draw_text(std.bytes.of_str(b_txt), 346, 666, 16, 110, 242, 145, 255)
+
+            let pct = std.f64.clamp(1.0 - trip.boarding_timer / trip.boarding_duration, 0.0, 1.0)
+            let bar_w = (pct * 260.0).to_i32()
+            Rl.draw_rect(640, 666, 260, 16, 40, 48, 60, 255)
+            Rl.draw_rect(640, 666, bar_w, 16, 70, 225, 115, 255)
+            Rl.draw_rect_lines(640, 666, 260, 16, 180, 200, 220, 255)
+        } else if trip.dist_to_stop <= 22.0 {
+            Rl.draw_text(std.bytes.of_str("Durak alanindasiniz - durup yolcu alin!"), 346, 666, 16, 110, 230, 255, 255)
+        } else {
+            Rl.draw_text(std.bytes.of_str("W/S: Gaz-Fren | A/D: Yon | SPACE: Fren | H: Korna | N: Sonraki"), 346, 666, 14, 175, 190, 208, 255)
+        }
+    }
 }

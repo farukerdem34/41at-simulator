@@ -329,3 +329,120 @@ pub fn update_rain_drops(mut drops: Vec<RainDrop>, bus: BusState, wind_kmh: f64,
         drops[i] = d
     }
 }
+
+pub fn new_trip_state(stops: [Stop], bus: BusState) -> TripState {
+    let dist: f64 = if stops.len() > 0 {
+        let s = stops[0]
+        std.f64.sqrt((s.x - bus.x) * (s.x - bus.x) + (s.z - bus.z) * (s.z - bus.z))
+    } else {
+        0.0
+    }
+    TripState {
+        next_stop_idx: 0,
+        stops_completed: 0,
+        boarding: false,
+        boarding_timer: 0.0,
+        boarding_duration: 4.0,
+        akbil_beeped: false,
+        trip_finished: stops.len() == 0,
+        dist_to_stop: dist,
+    }
+}
+
+pub fn update_trip_loop(
+    mut trip: TripState,
+    bus: BusState,
+    stops: [Stop],
+    dt: f64,
+) -> StopEvents {
+    let ev = StopEvents {
+        play_door: false,
+        play_akbil: false,
+        completed_stop: false,
+    }
+    if trip.trip_finished || trip.next_stop_idx >= stops.len() {
+        trip.trip_finished = true
+        trip.dist_to_stop = 0.0
+        return ev
+    }
+
+    let target = stops[trip.next_stop_idx]
+    let dx = target.x - bus.x
+    let dz = target.z - bus.z
+    let d = std.f64.sqrt(dx * dx + dz * dz)
+    trip.dist_to_stop = d
+
+    if !trip.boarding {
+        if d <= 20.0 && std.f64.abs(bus.speed) < 1.5 {
+            trip.boarding = true
+            trip.boarding_timer = trip.boarding_duration
+            trip.akbil_beeped = false
+            ev.play_door = true
+        }
+    } else {
+        if d > 26.0 {
+            trip.boarding = false
+            trip.boarding_timer = 0.0
+        } else {
+            trip.boarding_timer -= dt
+            if !trip.akbil_beeped && trip.boarding_timer <= trip.boarding_duration * 0.65 {
+                trip.akbil_beeped = true
+                ev.play_akbil = true
+            }
+            if trip.boarding_timer <= 0.0 {
+                trip.boarding = false
+                trip.boarding_timer = 0.0
+                trip.stops_completed += 1
+                trip.next_stop_idx += 1
+                ev.play_door = true
+                ev.completed_stop = true
+                if trip.next_stop_idx >= stops.len() {
+                    trip.trip_finished = true
+                }
+            }
+        }
+    }
+    ev
+}
+
+pub fn warp_to_next_stop(
+    mut bus: BusState,
+    route: [RoutePoint],
+    stops: [Stop],
+    trip: TripState,
+) {
+    if stops.len() == 0 || route.len() < 2 || trip.next_stop_idx >= stops.len() {
+        return
+    }
+    let st = stops[trip.next_stop_idx]
+    let target_rdist = if st.route_dist > 28.0 { st.route_dist - 28.0 } else { 0.0 }
+
+    let seg_i: u64 = 0
+    for i in 0..(route.len() - 1) {
+        if route[i + 1].cum_dist >= target_rdist {
+            seg_i = i
+            break
+        }
+        seg_i = i
+    }
+
+    let p0 = route[seg_i]
+    let p1 = route[seg_i + 1]
+    let seg_len = p1.cum_dist - p0.cum_dist
+    let t: f64 = if seg_len > 0.1 {
+        std.f64.clamp((target_rdist - p0.cum_dist) / seg_len, 0.0, 1.0)
+    } else {
+        0.0
+    }
+    bus.x = p0.x + t * (p1.x - p0.x)
+    bus.y = p0.y + t * (p1.y - p0.y)
+    bus.z = p0.z + t * (p1.z - p0.z)
+    bus.yaw = std.f64.atan2(p1.x - p0.x, p1.z - p0.z)
+    bus.speed = 0.0
+    bus.seg_idx = seg_i
+    let sample = sample_route_pose(route, bus.x, bus.z, bus.yaw, seg_i)
+    bus.y = sample.y
+    bus.pitch = sample.pitch
+    bus.slope_pct = sample.slope_pct
+    bus.route_dist = sample.route_dist
+}

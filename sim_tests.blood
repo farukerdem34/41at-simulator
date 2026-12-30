@@ -84,3 +84,43 @@ test "parked car collision slows bus" {
     assert bus.speed < 7.0
     assert bus.x < 0.0
 }
+
+test "stop boarding timer and trip progression" {
+    let stops: Vec<Stop> = [
+        Stop { x: 0.0, y: 100.0, z: 0.0, is_major: true, route_dist: 0.0, name: "Ayazağa" },
+        Stop { x: 0.0, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Yeşiltepe" },
+    ]
+    let bus = BusState {
+        x: 5.0,
+        y: 100.0,
+        z: 0.0,
+        yaw: 0.0,
+        pitch: 0.0,
+        speed: 0.2,
+        slope_pct: 0.0,
+        seg_idx: 0,
+        route_dist: 0.0,
+    }
+    let trip = new_trip_state(stops, bus)
+    let ev1 = update_trip_loop(mut trip, bus, stops, 0.1)
+    assert trip.boarding
+    assert ev1.play_door
+
+    let ev2 = update_trip_loop(mut trip, bus, stops, 2.0)
+    assert ev2.play_akbil
+    assert trip.boarding
+
+    let ev3 = update_trip_loop(mut trip, bus, stops, 2.5)
+    assert ev3.completed_stop
+    assert ev3.play_door
+    assert !trip.boarding
+    assert trip.stops_completed == 1
+    assert trip.next_stop_idx == 1
+}
+
+test "turkish ascii transliteration and formatting" {
+    assert to_ascii_tr("Halıcıoğlu Şişli Ayazağa") == "Halicioglu Sisli Ayazaga"
+    assert fmt_fixed_1(-3.46) == "-3.5"
+    assert fmt_distance(845.0) == "845 m"
+    assert fmt_distance(2540.0) == "2.5 km"
+}
