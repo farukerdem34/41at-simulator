@@ -316,3 +316,14 @@ test "atmosphere time-of-day presets and lighting curves" {
     assert next_time_preset(8.5) == 13.0
     assert next_time_preset(21.5) == 8.5
 }
+
+test "generate Istanbul landmarks along 41AT route" {
+    provide { std.sys.Host } {
+        let world = load_world_data()?
+        let lm = generate_landmarks(world.route, world.stops)
+        assert lm.skyscrapers.len() >= 8
+        assert lm.gantries.len() >= 15
+        assert lm.flags.len() >= 3
+        assert lm.waters.len() >= 1
+    }
+}

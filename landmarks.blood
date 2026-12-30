@@ -1,0 +1,193 @@
+namespace at_sim
+
+@derive(Copy)
+pub struct Skyscraper {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub width: f64
+    pub height: f64
+    pub depth: f64
+    pub style: i32
+}
+
+@derive(Copy)
+pub struct WaterZone {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw_deg: f64
+    pub span_x: f64
+    pub span_z: f64
+}
+
+@derive(Copy)
+pub struct HighwayGantry {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw_deg: f64
+    pub variant: i32
+}
+
+@derive(Copy)
+pub struct FlagPole {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub height: f64
+}
+
+@derive(Copy)
+pub struct HistoricWall {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw_deg: f64
+    pub length: f64
+}
+
+pub struct LandmarkSet {
+    pub skyscrapers: Vec<Skyscraper>
+    pub waters: Vec<WaterZone>
+    pub gantries: Vec<HighwayGantry>
+    pub flags: Vec<FlagPole>
+    pub walls: Vec<HistoricWall>
+}
+
+fn contains_any_ascii(hay: str, needles: [str]) -> bool {
+    let low = std.text.ascii_lower_str(to_ascii_tr(hay))
+    for i in 0..needles.len() {
+        if low.contains(needles[i]) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn generate_landmarks(route: [RoutePoint], stops: [Stop]) -> LandmarkSet {
+    let skyscrapers: Vec<Skyscraper> = []
+    let waters: Vec<WaterZone> = []
+    let gantries: Vec<HighwayGantry> = []
+    let flags: Vec<FlagPole> = []
+    let walls: Vec<HistoricWall> = []
+
+    if route.len() < 2 {
+        return LandmarkSet {
+            skyscrapers: skyscrapers,
+            waters: waters,
+            gantries: gantries,
+            flags: flags,
+            walls: walls,
+        }
+    }
+
+    // 1. Maslak / Levent / Zincirlikuyu / Mecidiyekoy glass skyscrapers
+    let tower_kws = ["maslak", "itu", "levent", "zincirlikuyu", "esentepe", "mecidiyekoy"]
+    let flag_kws = ["ayazaga", "itu", "mecidiyekoy", "davutpasa"]
+    let wall_kws = ["edirnekapi", "topkapi", "sehitlik"]
+
+    for s_idx in 0..stops.len() {
+        let st = stops[s_idx]
+        let pose = sample_route_at_dist(route, st.route_dist, 0)
+        let rx = -pose.fz
+        let rz = pose.fx
+
+        if contains_any_ascii(st.name, tower_kws) {
+            for k in 0..2 {
+                let side: f64 = if (k % 2) == 0 { 1.0 } else { -1.0 }
+                let lateral = 38.0 + ((s_idx + k * 3) % 4).to_f64() * 11.0
+                let fwd_off = (k.to_f64() - 0.5) * 32.0
+                let sx = pose.x + rx * (lateral * side) + pose.fx * fwd_off
+                let sz = pose.z + rz * (lateral * side) + pose.fz * fwd_off
+                let h = 68.0 + ((s_idx * 13 + k * 29) % 72).to_f64()
+                let w = 18.0 + ((s_idx + k) % 4).to_f64() * 3.0
+                let d = 18.0 + ((s_idx * 2 + k) % 4).to_f64() * 3.0
+                skyscrapers.push(Skyscraper {
+                    x: sx,
+                    y: pose.y - 1.5,
+                    z: sz,
+                    width: w,
+                    height: h,
+                    depth: d,
+                    style: ((s_idx + k) % 3).to_i32(),
+                })
+            }
+        }
+
+        if contains_any_ascii(st.name, flag_kws) {
+            flags.push(FlagPole {
+                x: pose.x + rx * 11.8,
+                y: pose.y + 0.16,
+                z: pose.z + rz * 11.8,
+                height: 12.5,
+            })
+        }
+
+        if contains_any_ascii(st.name, wall_kws) {
+            let yaw_deg = std.f64.atan2(pose.fx, pose.fz) * 180.0 / std.f64.PI
+            walls.push(HistoricWall {
+                x: pose.x - rx * 19.5,
+                y: pose.y - 1.0,
+                z: pose.z - rz * 19.5,
+                yaw_deg: yaw_deg,
+                length: 48.0,
+            })
+        }
+    }
+
+    // 2. Golden Horn (Halic) water + Sehir Hatlari ferry around lowest route altitude (< 16m)
+    let min_y: f64 = 999.0
+    let min_idx: u64 = 0
+    for i in 0..route.len() {
+        if route[i].y < min_y {
+            min_y = route[i].y
+            min_idx = i
+        }
+    }
+    if min_y < 16.0 {
+        let p = route[min_idx]
+        let yaw_deg = std.f64.atan2(-p.rz, p.rx) * 180.0 / std.f64.PI
+        waters.push(WaterZone {
+            x: p.x - p.rx * 135.0,
+            y: -0.6,
+            z: p.z - p.rz * 135.0,
+            yaw_deg: yaw_deg,
+            span_x: 210.0,
+            span_z: 360.0,
+        })
+    }
+
+    // 3. Overhead Istanbul highway sign gantries every ~950m
+    let next_gantry: f64 = 520.0
+    for i in 0..(route.len() - 1) {
+        let p0 = route[i]
+        let p1 = route[i + 1]
+        if p0.cum_dist < next_gantry {
+            continue
+        }
+        next_gantry = p0.cum_dist + 950.0
+        let dx = p1.x - p0.x
+        let dz = p1.z - p0.z
+        let horiz = std.f64.sqrt(dx * dx + dz * dz)
+        if horiz < 0.5 {
+            continue
+        }
+        let yaw_deg = std.f64.atan2(dx / horiz, dz / horiz) * 180.0 / std.f64.PI
+        gantries.push(HighwayGantry {
+            x: p0.x,
+            y: p0.y,
+            z: p0.z,
+            yaw_deg: yaw_deg,
+            variant: (gantries.len() % 2).to_i32(),
+        })
+    }
+
+    LandmarkSet {
+        skyscrapers: skyscrapers,
+        waters: waters,
+        gantries: gantries,
+        flags: flags,
+        walls: walls,
+    }
+}

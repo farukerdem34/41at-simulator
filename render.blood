@@ -259,6 +259,7 @@ pub fn render_world_scene(
     lamps: [StreetLamp],
     trees: [TreeProp],
     tlights: [TrafficLight],
+    landmarks: LandmarkSet,
     drops: [RainDrop],
     trip: TripState,
     atmo: AtmoState,
@@ -397,6 +398,50 @@ pub fn render_world_scene(
         if dx * dx + dz * dz <= cull_prop2 {
             let phase = traffic_light_phase(tl, sim_time)
             Rl.draw_traffic_light(tl.x.to_f32(), tl.y.to_f32(), tl.z.to_f32(), tl.yaw_deg.to_f32(), phase)
+            Rl.draw_crosswalk(tl.x.to_f32(), tl.y.to_f32(), tl.z.to_f32(), tl.yaw_deg.to_f32())
+        }
+    }
+
+    // Istanbul Landmarks: Halic ferry, Maslak/Levent skyline, highway gantries, flags, historic walls
+    let cull_far2: f64 = 680.0 * 680.0
+    for i in 0..landmarks.waters.len() {
+        let wz = landmarks.waters[i]
+        let dx = wz.x - bus.x
+        let dz = wz.z - bus.z
+        if dx * dx + dz * dz <= cull_far2 {
+            Rl.draw_halic_water_and_ferry(wz.x.to_f32(), wz.y.to_f32(), wz.z.to_f32(), wz.yaw_deg.to_f32(), wz.span_x.to_f32(), wz.span_z.to_f32(), sim_time)
+        }
+    }
+    for i in 0..landmarks.skyscrapers.len() {
+        let sk = landmarks.skyscrapers[i]
+        let dx = sk.x - bus.x
+        let dz = sk.z - bus.z
+        if dx * dx + dz * dz <= cull_far2 {
+            Rl.draw_skyscraper(sk.x.to_f32(), sk.y.to_f32(), sk.z.to_f32(), sk.width.to_f32(), sk.height.to_f32(), sk.depth.to_f32(), sk.style, sim_time)
+        }
+    }
+    for i in 0..landmarks.gantries.len() {
+        let g = landmarks.gantries[i]
+        let dx = g.x - bus.x
+        let dz = g.z - bus.z
+        if dx * dx + dz * dz <= cull_prop2 {
+            Rl.draw_gantry(g.x.to_f32(), g.y.to_f32(), g.z.to_f32(), g.yaw_deg.to_f32(), g.variant)
+        }
+    }
+    for i in 0..landmarks.flags.len() {
+        let fp = landmarks.flags[i]
+        let dx = fp.x - bus.x
+        let dz = fp.z - bus.z
+        if dx * dx + dz * dz <= cull_prop2 {
+            Rl.draw_turkish_flag(fp.x.to_f32(), fp.y.to_f32(), fp.z.to_f32(), fp.height.to_f32(), sim_time)
+        }
+    }
+    for i in 0..landmarks.walls.len() {
+        let hw = landmarks.walls[i]
+        let dx = hw.x - bus.x
+        let dz = hw.z - bus.z
+        if dx * dx + dz * dz <= cull_prop2 {
+            Rl.draw_historic_wall(hw.x.to_f32(), hw.y.to_f32(), hw.z.to_f32(), hw.yaw_deg.to_f32(), hw.length.to_f32())
         }
     }
 

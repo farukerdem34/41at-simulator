@@ -60,6 +60,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let lamps = generate_street_lamps(world.route)
         let trees = generate_trees(world.route, world.stops)
         let tlights = generate_traffic_lights(world.route, world.stops)
+        let landmarks = generate_landmarks(world.route, world.stops)
         let rain_drops = init_rain_drops(180, bus.x, bus.y, bus.z)
         let trip = new_trip_state(world.stops, bus)
         let rain_override = false
@@ -226,7 +227,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
                 show_help: show_help,
             }
             Rl.begin_drawing()
-            render_world_scene(world, bus, cam, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, rain_drops, trip, atmo, is_wet, sim_time, bus_model)
+            render_world_scene(world, bus, cam, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, landmarks, rain_drops, trip, atmo, is_wet, sim_time, bus_model)
             render_hud(world, bus, trip, hud_opts, time_hours, sim_time)
             Rl.end_drawing()
         }

@@ -779,6 +779,143 @@ void rl_draw_traffic_light(float x, float y, float z, float yaw_deg, int32_t pha
     rlPopMatrix();
 }
 
+void rl_draw_crosswalk(float x, float y, float z, float yaw_deg) {
+    rlPushMatrix();
+    rlTranslatef(x, y, z);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+    uint8_t wr, wg, wb;
+    apply_atmo_color(x, y, z, 224, 226, 230, &wr, &wg, &wb);
+    // 6 zebra stripes spanning 2-way avenue (-6.2m .. +6.2m)
+    for (int i = -3; i <= 2; i++) {
+        float sx = (float)i * 2.1f + 1.05f;
+        DrawCube((Vector3){ sx, 0.03f, -2.5f }, 0.85f, 0.02f, 2.8f, make_color(wr, wg, wb, 255));
+    }
+    rlPopMatrix();
+}
+
+void rl_draw_skyscraper(float x, float y, float z, float w, float h, float d, int32_t style, double sim_time) {
+    uint8_t gr = (style == 0) ? 58 : ((style == 1) ? 70 : 48);
+    uint8_t gg = (style == 0) ? 84 : ((style == 1) ? 92 : 68);
+    uint8_t gb = (style == 0) ? 112 : ((style == 1) ? 108 : 96);
+
+    float h1 = h * 0.62f;
+    float h2 = h * 0.38f;
+    draw_shaded_box_raw(x, y + h1 * 0.5f, z, w, h1, d, gr, gg, gb);
+    draw_shaded_box_raw(x, y + h1 + h2 * 0.5f, z, w * 0.78f, h2, d * 0.78f, clamp_u8(gr + 10), clamp_u8(gg + 12), clamp_u8(gb + 14));
+
+    // Vertical structural mullions & illuminated night office bands
+    int bands = (int)(h / 9.0f);
+    if (bands > 12) bands = 12;
+    for (int b = 1; b < bands; b++) {
+        float by = y + (float)b * 8.5f;
+        float bw = (by < y + h1) ? w : (w * 0.78f);
+        float bd = (by < y + h1) ? d : (d * 0.78f);
+        bool lit = (g_night_factor > 0.25f) && (((b + style) % 2) == 0);
+        if (lit) {
+            draw_lit_box_raw(x, by, z, bw + 0.18f, 1.4f, bd + 0.18f, 232, 206, 140);
+        } else {
+            draw_shaded_box_raw(x, by, z, bw + 0.16f, 0.7f, bd + 0.16f, 145, 162, 178);
+        }
+    }
+
+    // Rooftop spire + blinking red aviation beacon
+    DrawCylinder((Vector3){ x, y + h, z }, 0.22f, 0.45f, 12.0f, 6, make_color(170, 176, 184, 255));
+    if (sin(sim_time * 3.2 + (double)style) > 0.15) {
+        DrawSphere((Vector3){ x, y + h + 12.2f, z }, 0.75f, make_color(255, 42, 42, 255));
+    }
+}
+
+void rl_draw_halic_water_and_ferry(float x, float y, float z, float yaw_deg, float span_x, float span_z, double sim_time) {
+    uint8_t wr, wg, wb;
+    apply_atmo_color(x, y, z, 28, 86, 118, &wr, &wg, &wb);
+
+    rlPushMatrix();
+    rlTranslatef(x, y, z);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+
+    // Shimmering Golden Horn surface
+    DrawPlane((Vector3){ 0.0f, 0.0f, 0.0f }, (Vector2){ span_x, span_z }, make_color(wr, wg, wb, 255));
+
+    // Moving Istanbul Sehir Hatlari Ferry cruising along Halic
+    float ferry_z = fmodf((float)sim_time * 5.5f, span_z * 0.72f) - span_z * 0.36f;
+    float fx = -18.0f;
+    // Wake foam trail behind ferry
+    DrawPlane((Vector3){ fx, 0.04f, ferry_z - 22.0f }, (Vector2){ 5.2f, 24.0f }, make_color(185, 212, 224, 130));
+    // Red waterline + white passenger hull + cabins
+    draw_shaded_box_raw(fx, 0.45f, ferry_z, 8.2f, 1.1f, 34.0f, 165, 42, 42);
+    draw_shaded_box_raw(fx, 2.1f, ferry_z, 8.4f, 2.4f, 33.0f, 238, 240, 244);
+    draw_shaded_box_raw(fx, 4.3f, ferry_z - 1.0f, 6.8f, 2.2f, 24.0f, 234, 236, 240);
+    // Illuminated cabin windows
+    draw_lit_box_raw(fx, 4.4f, ferry_z - 1.0f, 6.95f, 0.9f, 20.5f, 240, 210, 135);
+    // Classic yellow funnel with dark rim
+    DrawCylinder((Vector3){ fx, 5.4f, ferry_z + 2.0f }, 0.95f, 1.15f, 3.8f, 10, make_color(238, 186, 32, 255));
+    DrawCylinder((Vector3){ fx, 9.0f, ferry_z + 2.0f }, 1.0f, 1.0f, 0.6f, 10, make_color(34, 36, 40, 255));
+
+    rlPopMatrix();
+}
+
+void rl_draw_gantry(float x, float y, float z, float yaw_deg, int32_t variant) {
+    rlPushMatrix();
+    rlTranslatef(x, y, z);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+
+    // Steel columns on both sidewalks & overhead truss beam
+    DrawCylinder((Vector3){ -8.2f, 0.0f, 0.0f }, 0.22f, 0.26f, 6.4f, 8, make_color(142, 148, 156, 255));
+    DrawCylinder((Vector3){  8.2f, 0.0f, 0.0f }, 0.22f, 0.26f, 6.4f, 8, make_color(142, 148, 156, 255));
+    draw_shaded_box_raw(0.0f, 6.2f, 0.0f, 17.0f, 0.42f, 0.42f, 148, 154, 162);
+
+    // Green TEM / Blue D-100 sign boards facing oncoming bus (-Z)
+    uint8_t sr = (variant == 0) ? 24 : 20;
+    uint8_t sg = (variant == 0) ? 112 : 82;
+    uint8_t sb = (variant == 0) ? 62 : 168;
+    draw_shaded_box_raw(3.2f, 5.9f, -0.30f, 5.2f, 1.65f, 0.14f, sr, sg, sb);
+    draw_shaded_box_raw(-3.2f, 5.9f, -0.30f, 4.4f, 1.65f, 0.14f, 20, 82, 168);
+    // White lettering stripes
+    DrawCube((Vector3){ 3.2f, 6.18f, -0.38f }, 3.8f, 0.22f, 0.02f, make_color(240, 242, 245, 255));
+    DrawCube((Vector3){ 3.2f, 5.66f, -0.38f }, 2.6f, 0.20f, 0.02f, make_color(240, 242, 245, 255));
+    DrawCube((Vector3){ -3.2f, 5.95f, -0.38f }, 2.8f, 0.24f, 0.02f, make_color(240, 242, 245, 255));
+
+    rlPopMatrix();
+}
+
+void rl_draw_turkish_flag(float x, float y, float z, float height, double sim_time) {
+    DrawCylinder((Vector3){ x, y, z }, 0.08f, 0.14f, height, 8, make_color(222, 226, 232, 255));
+    DrawSphere((Vector3){ x, y + height + 0.15f, z }, 0.18f, make_color(228, 186, 48, 255));
+
+    float fy = y + height - 1.2f;
+    for (int i = 0; i < 6; i++) {
+        float ox = 0.35f + (float)i * 0.58f;
+        float wave = sinf((float)sim_time * 4.5f - (float)i * 0.7f) * 0.14f;
+        draw_shaded_box_raw(x + ox, fy, z + wave, 0.60f, 2.2f, 0.06f, 220, 22, 30);
+        if (i == 1) {
+            // Crescent moon hint
+            DrawCube((Vector3){ x + ox, fy, z + wave + 0.05f }, 0.42f, 0.68f, 0.03f, make_color(248, 248, 250, 255));
+        } else if (i == 2) {
+            // Star hint
+            DrawCube((Vector3){ x + ox - 0.1f, fy + 0.05f, z + wave + 0.05f }, 0.24f, 0.24f, 0.03f, make_color(248, 248, 250, 255));
+        }
+    }
+}
+
+void rl_draw_historic_wall(float x, float y, float z, float yaw_deg, float length) {
+    rlPushMatrix();
+    rlTranslatef(x, y, z);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+
+    // Byzantium-Ottoman alternating limestone & brick bands + battlements
+    draw_shaded_box_raw(0.0f, 5.2f, 0.0f, 3.8f, 10.4f, length, 188, 174, 148);
+    draw_shaded_box_raw(0.0f, 3.2f, 0.0f, 3.92f, 0.75f, length, 152, 84, 64);
+    draw_shaded_box_raw(0.0f, 6.8f, 0.0f, 3.92f, 0.75f, length, 152, 84, 64);
+
+    int merlons = (int)(length / 4.0f);
+    for (int i = 0; i < merlons; i++) {
+        float mz = -length * 0.5f + 2.0f + (float)i * 4.0f;
+        draw_shaded_box_raw(0.0f, 11.1f, mz, 3.2f, 1.4f, 2.0f, 182, 168, 142);
+    }
+
+    rlPopMatrix();
+}
+
 void rl_draw_traffic_vehicle(
     float cx, float cy, float cz,
     float yaw_deg, float pitch_deg,
