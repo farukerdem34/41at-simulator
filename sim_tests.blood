@@ -167,6 +167,9 @@ test "turkish ascii transliteration and formatting" {
     assert fmt_fixed_1(-3.46) == "-3.5"
     assert fmt_distance(845.0) == "845 m"
     assert fmt_distance(2540.0) == "2.5 km"
+    assert gear_label(-1) == "R"
+    assert gear_label(0) == "N"
+    assert gear_label(3) == "D3"
 }
 
 test "first person camera sits inside front-left cockpit and looks ahead" {

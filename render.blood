@@ -523,86 +523,125 @@ pub fn fmt_distance(meters: f64) -> str {
     }
 }
 
+pub fn gear_label(gear: i32) -> str {
+    match gear {
+        -1 => "R",
+        0 => "N",
+        1 => "D1",
+        2 => "D2",
+        3 => "D3",
+        4 => "D4",
+        5 => "D5",
+        6 => "D6",
+        _ => "D",
+    }
+}
+
+@derive(Copy)
+pub struct HudOptions {
+    pub is_wet: bool
+    pub handbrake: bool
+    pub show_hud: bool
+    pub show_help: bool
+}
+
 pub fn render_hud(
     world: WorldData,
     bus: BusState,
     trip: TripState,
-    is_wet: bool,
+    opts: HudOptions,
+    sim_time: f64,
 ) needs { Rl } {
-    // Top-left panel: Route, Speed, Slope %, Altitude
-    Rl.draw_rect(16, 16, 340, 128, 16, 22, 32, 205)
-    Rl.draw_rect_lines(16, 16, 340, 128, 245, 198, 28, 255)
-    Rl.draw_text(std.bytes.of_str("41AT AYAZAGA -> DAVUTPASA YTU"), 28, 26, 16, 245, 198, 28, 255)
-
-    let kmh = std.f64.round(std.f64.abs(bus.speed) * 3.6).to_i64()
-    let speed_txt = "Hiz: ${kmh} km/s"
-    Rl.draw_text(std.bytes.of_str(speed_txt), 28, 52, 24, 248, 250, 252, 255)
-
-    let slope_sign = if bus.slope_pct >= 0.05 { "+" } else { "" }
-    let slope_s = fmt_fixed_1(bus.slope_pct)
-    let slope_txt = "Egim: ${slope_sign}${slope_s}%"
-    let sr: u8 = if bus.slope_pct > 2.5 { 255 } else if bus.slope_pct < -2.5 { 110 } else { 220 }
-    let sg: u8 = if bus.slope_pct > 2.5 { 145 } else if bus.slope_pct < -2.5 { 225 } else { 230 }
-    let sb: u8 = if bus.slope_pct > 2.5 { 80 } else if bus.slope_pct < -2.5 { 255 } else { 240 }
-    Rl.draw_text(std.bytes.of_str(slope_txt), 28, 86, 18, sr, sg, sb, 255)
-
-    let alt_m = std.f64.round(bus.y).to_i64()
-    let alt_txt = "Rakim: ${alt_m} m"
-    Rl.draw_text(std.bytes.of_str(alt_txt), 28, 112, 18, 195, 208, 222, 255)
-
-    // Top-right panel: Istanbul Live Weather & Grip
-    Rl.draw_rect(924, 16, 340, 120, 16, 22, 32, 205)
-    Rl.draw_rect_lines(924, 16, 340, 120, 100, 155, 215, 255)
-
-    let w_label = to_ascii_tr(world.weather.label)
-    let temp_s = fmt_fixed_1(world.weather.temp_c)
-    let w_line1 = "Hava: ${w_label} (${temp_s} C)"
-    Rl.draw_text(std.bytes.of_str(w_line1), 936, 28, 18, 240, 244, 248, 255)
-
-    let precip_s = fmt_fixed_1(world.weather.precip_mm)
-    let wind_s = fmt_fixed_1(world.weather.wind_kmh)
-    let w_line2 = "Yagis: ${precip_s} mm | Ruzgar: ${wind_s} km/s"
-    Rl.draw_text(std.bytes.of_str(w_line2), 936, 56, 16, 185, 205, 225, 255)
-
-    if is_wet {
-        Rl.draw_text(std.bytes.of_str("Zemin: ISLAK (Fren x0.55) [R]"), 936, 86, 16, 125, 205, 255, 255)
-    } else {
-        Rl.draw_text(std.bytes.of_str("Zemin: KURU [R: Yagmur Testi]"), 936, 86, 16, 145, 232, 165, 255)
+    if !opts.show_hud {
+        return
     }
 
-    // Bottom-center panel: Next Stop, Distance, Boarding Progress
-    Rl.draw_rect(330, 594, 620, 110, 16, 22, 32, 212)
-    Rl.draw_rect_lines(330, 594, 620, 110, 245, 198, 28, 255)
-
+    // Top-left: single clean smoked route/stop strip (no heavy borders)
+    Rl.draw_rect(18, 16, 460, 32, 14, 16, 20, 165)
     let total_stops = world.stops.len()
     if trip.trip_finished || trip.next_stop_idx >= total_stops {
-        Rl.draw_text(std.bytes.of_str("SEFER TAMAMLANDI - DAVUTPASA YTU!"), 360, 620, 22, 85, 238, 125, 255)
-        let done_txt = "Tamamlanan Durak: ${trip.stops_completed} / ${total_stops}"
-        Rl.draw_text(std.bytes.of_str(done_txt), 360, 656, 18, 230, 235, 240, 255)
+        Rl.draw_text(std.bytes.of_str("41AT  |  Davutpasa YTU  |  Sefer Tamamlandi"), 28, 24, 15, 226, 230, 235, 255)
     } else {
-        let stop = world.stops[trip.next_stop_idx]
-        let stop_name = to_ascii_tr(stop.name)
-        let next_txt = "Sonraki Durak: ${stop_name}"
-        Rl.draw_text(std.bytes.of_str(next_txt), 346, 606, 20, 255, 224, 95, 255)
-
+        let stop_name = to_ascii_tr(world.stops[trip.next_stop_idx].name)
         let dist_txt = fmt_distance(trip.dist_to_stop)
-        let info_txt = "Kalan: ${dist_txt}   |   Durak: ${trip.stops_completed}/${total_stops}"
-        Rl.draw_text(std.bytes.of_str(info_txt), 346, 636, 18, 232, 238, 244, 255)
+        let line = "41AT  |  ${stop_name}  |  ${dist_txt}"
+        Rl.draw_text(std.bytes.of_str(line), 28, 24, 15, 232, 235, 240, 255)
+    }
 
-        if trip.boarding {
-            let rem_s = fmt_fixed_1(trip.boarding_timer)
-            let b_txt = "Yolcu Inis/Binis... ${rem_s}s"
-            Rl.draw_text(std.bytes.of_str(b_txt), 346, 666, 16, 110, 242, 145, 255)
+    // Hairline 2px boarding progress bar only while doors are open
+    if trip.boarding && trip.boarding_duration > 0.1 {
+        let pct = std.f64.clamp(1.0 - trip.boarding_timer / trip.boarding_duration, 0.0, 1.0)
+        let bar_w = (pct * 460.0).to_i32()
+        Rl.draw_rect(18, 48, 460, 2, 32, 36, 42, 180)
+        Rl.draw_rect(18, 48, bar_w, 2, 224, 174, 46, 235)
+    }
 
-            let pct = std.f64.clamp(1.0 - trip.boarding_timer / trip.boarding_duration, 0.0, 1.0)
-            let bar_w = (pct * 260.0).to_i32()
-            Rl.draw_rect(640, 666, 260, 16, 40, 48, 60, 255)
-            Rl.draw_rect(640, 666, bar_w, 16, 70, 225, 115, 255)
-            Rl.draw_rect_lines(640, 666, 260, 16, 180, 200, 220, 255)
-        } else if trip.dist_to_stop <= 22.0 {
-            Rl.draw_text(std.bytes.of_str("Durak alanindasiniz - durup yolcu alin!"), 346, 666, 16, 110, 230, 255, 255)
-        } else {
-            Rl.draw_text(std.bytes.of_str("W/S: Gaz-Fren | A/D: Yon | SPACE: Fren | H: Korna | N: Sonraki"), 346, 666, 14, 175, 190, 208, 255)
-        }
+    // Top-right: quiet environment readout (temperature, grade %, wet surface)
+    let temp_s = fmt_fixed_1(world.weather.temp_c)
+    let slope_sign = if bus.slope_pct >= 0.05 { "+" } else { "" }
+    let slope_s = fmt_fixed_1(bus.slope_pct)
+    let env_txt = if opts.is_wet {
+        "${temp_s} C  |  ${slope_sign}${slope_s}%  |  ISLAK"
+    } else {
+        "${temp_s} C  |  ${slope_sign}${slope_s}%"
+    }
+    Rl.draw_rect(1042, 16, 220, 28, 14, 16, 20, 150)
+    let er: u8 = if opts.is_wet { 160 } else { 205 }
+    let eg: u8 = if opts.is_wet { 204 } else { 210 }
+    let eb: u8 = if opts.is_wet { 236 } else { 216 }
+    Rl.draw_text(std.bytes.of_str(env_txt), 1054, 23, 14, er, eg, eb, 245)
+
+    // Bottom-right: minimal automotive instrument cluster
+    Rl.draw_rect(1026, 610, 236, 92, 12, 14, 18, 185)
+    Rl.draw_rect(1026, 610, 236, 1, 68, 74, 84, 180)
+
+    let kmh = std.f64.round(std.f64.abs(bus.speed) * 3.6).to_i64()
+    let kmh_txt = "${kmh}"
+    Rl.draw_text(std.bytes.of_str(kmh_txt), 1042, 622, 36, 242, 244, 247, 255)
+    Rl.draw_text(std.bytes.of_str("km/h"), 1112, 642, 13, 138, 144, 154, 255)
+
+    let g_txt = gear_label(bus.gear)
+    Rl.draw_text(std.bytes.of_str(g_txt), 1206, 626, 24, 226, 178, 52, 255)
+
+    // Subtle 3px RPM bar
+    let rpm_frac = std.f64.clamp((bus.rpm - 650.0) / 1600.0, 0.0, 1.0)
+    let rpm_w = (rpm_frac * 204.0).to_i32()
+    Rl.draw_rect(1042, 666, 204, 3, 38, 42, 48, 220)
+    let rr: u8 = if bus.rpm > 1950.0 { 220 } else { 188 }
+    let rg: u8 = if bus.rpm > 1950.0 { 95 } else { 196 }
+    let rb: u8 = if bus.rpm > 1950.0 { 65 } else { 206 }
+    Rl.draw_rect(1042, 666, rpm_w, 3, rr, rg, rb, 240)
+
+    // Compact bottom status line: air pressure, passenger count, signals, brakes/doors
+    let air_s = fmt_fixed_1(bus.air_bar)
+    let status_txt = "${air_s} bar  |  ${bus.passengers_onboard} yolcu"
+    Rl.draw_text(std.bytes.of_str(status_txt), 1042, 678, 13, 158, 164, 174, 255)
+
+    let blink = std.f64.sin(sim_time * 7.5) > 0.0
+    if bus.left_signal && blink {
+        Rl.draw_text(std.bytes.of_str("<"), 1184, 677, 15, 65, 225, 110, 255)
+    }
+    if bus.right_signal && blink {
+        Rl.draw_text(std.bytes.of_str(">"), 1200, 677, 15, 65, 225, 110, 255)
+    }
+    if bus.doors_open {
+        Rl.draw_text(std.bytes.of_str("KAPI"), 1216, 678, 12, 232, 165, 58, 255)
+    } else if opts.handbrake {
+        Rl.draw_text(std.bytes.of_str("(P)"), 1226, 678, 13, 228, 72, 62, 255)
+    }
+
+    // Optional quiet key hint bar toggled via F2 (off by default)
+    if opts.show_help {
+        Rl.draw_rect(18, 676, 640, 26, 12, 14, 18, 170)
+        Rl.draw_text(
+            std.bytes.of_str("W/S: Gaz-Fren | A/D: Direksiyon | SPACE: El Freni | C: Kamera | Q/E: Sinyal | H: Korna | N: Durak | F1: HUD"),
+            28,
+            683,
+            12,
+            175,
+            182,
+            192,
+            245,
+        )
     }
 }

@@ -63,6 +63,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let rain_drops = init_rain_drops(180, bus.x, bus.y, bus.z)
         let trip = new_trip_state(world.stops, bus)
         let rain_override = false
+        let show_hud = true
+        let show_help = false
 
         let title_bytes = std.bytes.of_str("41AT Istanbul - Ayazaga -> Davutpasa YTU")
         Rl.init_window(1280, 720, title_bytes)
@@ -124,6 +126,12 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             }
             if Rl.is_key_pressed(KEY_N) {
                 warp_to_next_stop(mut bus, world.route, world.stops, trip)
+            }
+            if Rl.is_key_pressed(KEY_F1) {
+                show_hud = !show_hud
+            }
+            if Rl.is_key_pressed(KEY_F2) {
+                show_help = !show_help
             }
 
             let is_wet = is_weather_wet(world.weather, rain_override)
@@ -196,9 +204,15 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             }
             update_camera(mut cam, bus, mdx, mdy, mouse_look, key_look, clamped_dt)
 
+            let hud_opts = HudOptions {
+                is_wet: is_wet,
+                handbrake: handbrake,
+                show_hud: show_hud,
+                show_help: show_help,
+            }
             Rl.begin_drawing()
             render_world_scene(world, bus, cam, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, rain_drops, trip, is_wet, sim_time, bus_model)
-            render_hud(world, bus, trip, is_wet)
+            render_hud(world, bus, trip, hud_opts, sim_time)
             Rl.end_drawing()
         }
 
