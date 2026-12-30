@@ -243,3 +243,32 @@ test "bidirectional traffic stops for red lights and detects collisions" {
     assert cars[0].speed < prev_v
     assert cars[0].braking
 }
+
+test "pedestrians walk on sidewalks and board bus when doors open at stop" {
+    let route = parse_route_text("0.0 100.0 0.0\n0.0 100.0 300.0\n")?
+    let stops: Vec<Stop> = [
+        Stop { x: 8.5, y: 100.0, z: 20.0, is_major: true, route_dist: 20.0, name: "Ayazağa" },
+    ]
+    let bus = make_bus_state(2.4, 100.0, 15.0, 0.0)
+    bus.route_dist = 15.0
+    let peds = init_pedestrians(route, stops, 300.0, 15.0)
+    assert peds.len() == 53
+
+    // Walkers advance along sidewalk
+    let w0_z = peds[0].z
+    let trip = new_trip_state(stops, bus)
+    let _ev = update_trip_loop(mut trip, bus, stops, 0.1)
+    assert trip.boarding
+
+    // Simulate boarding walk from stop to front door
+    let boarded_any = false
+    for _step in 0..80 {
+        let b = update_pedestrians(mut peds, mut bus, route, stops, trip, false, 300.0, 0.1)
+        if b {
+            boarded_any = true
+        }
+    }
+    assert boarded_any
+    assert bus.passengers_onboard > 14
+    assert peds[0].z != w0_z
+}

@@ -1,0 +1,229 @@
+namespace at_sim
+
+// Pedestrian states:
+// 0 = sidewalk walker
+// 1 = waiting at bus stop
+// 2 = walking from stop to bus front door
+// 3 = alighting from bus middle door to sidewalk
+// 4 = onboard (hidden until alighting)
+pub struct Pedestrian {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw_deg: f64
+    pub route_dist: f64
+    pub side_offset: f64
+    pub walk_dir: f64
+    pub speed: f64
+    pub walk_phase: f64
+    pub coat_idx: i32
+    pub state: i32
+    pub stop_idx: u64
+    pub seg_hint: u64
+    pub target_x: f64
+    pub target_z: f64
+}
+
+pub fn init_pedestrians(
+    route: [RoutePoint],
+    stops: [Stop],
+    total_len: f64,
+    bus_dist: f64,
+) -> Vec<Pedestrian> {
+    let peds: Vec<Pedestrian> = []
+    if route.len() < 2 || total_len < 40.0 {
+        return peds
+    }
+
+    // 50 sidewalk pedestrians distributed near the bus
+    let walkers: u64 = 50
+    for i in 0..walkers {
+        let side: f64 = if (i % 2) == 0 { 8.4 + (i % 3).to_f64() * 0.65 } else { -8.4 - (i % 3).to_f64() * 0.65 }
+        let wdir: f64 = if (i % 3) == 0 { -1.0 } else { 1.0 }
+        let rd = std.f64.clamp(bus_dist - 85.0 + (i.to_f64() / walkers.to_f64()) * 270.0, 5.0, total_len - 5.0)
+        let pose = sample_route_at_dist(route, rd, 0)
+        let rx = -pose.fz
+        let rz = pose.fx
+        let px = pose.x + rx * side
+        let pz = pose.z + rz * side
+        let yaw_deg = std.f64.atan2(pose.fx * wdir, pose.fz * wdir) * 180.0 / std.f64.PI
+
+        peds.push(Pedestrian {
+            x: px,
+            y: pose.y + 0.14,
+            z: pz,
+            yaw_deg: yaw_deg,
+            route_dist: rd,
+            side_offset: side,
+            walk_dir: wdir,
+            speed: 1.15 + (i % 5).to_f64() * 0.14,
+            walk_phase: (i % 6).to_f64(),
+            coat_idx: (i % 6).to_i32(),
+            state: 0,
+            stop_idx: 0,
+            seg_hint: pose.seg_idx,
+            target_x: px,
+            target_z: pz,
+        })
+    }
+
+    // 3 waiting passengers at each bus stop
+    for s_idx in 0..stops.len() {
+        let st = stops[s_idx]
+        let pose = sample_route_at_dist(route, st.route_dist, 0)
+        for k in 0..3 {
+            let offset_f = (k.to_f64() - 1.0) * 1.15
+            let px = st.x + pose.fx * offset_f - pose.fz * 0.25
+            let pz = st.z + pose.fz * offset_f + pose.fx * 0.25
+            let yaw_deg = std.f64.atan2(pose.fz, -pose.fx) * 180.0 / std.f64.PI
+            peds.push(Pedestrian {
+                x: px,
+                y: st.y + 0.24,
+                z: pz,
+                yaw_deg: yaw_deg,
+                route_dist: st.route_dist,
+                side_offset: 8.5,
+                walk_dir: 1.0,
+                speed: 1.65,
+                walk_phase: 0.0,
+                coat_idx: ((s_idx + k) % 6).to_i32(),
+                state: 1,
+                stop_idx: s_idx,
+                seg_hint: pose.seg_idx,
+                target_x: px,
+                target_z: pz,
+            })
+        }
+    }
+
+    peds
+}
+
+pub fn update_pedestrians(
+    mut peds: Vec<Pedestrian>,
+    mut bus: BusState,
+    route: [RoutePoint],
+    stops: [Stop],
+    trip: TripState,
+    just_opened_doors: bool,
+    total_len: f64,
+    dt: f64,
+) -> bool {
+    let someone_boarded = false
+    if route.len() < 2 {
+        return false
+    }
+
+    let sin_y = std.f64.sin(bus.yaw)
+    let cos_y = std.f64.cos(bus.yaw)
+    // Right side of bus is -X in local frame
+    let front_door_x = bus.x - 1.25 * cos_y + 4.35 * sin_y
+    let front_door_z = bus.z + 1.25 * sin_y + 4.35 * cos_y
+
+    let mid_door_x = bus.x - 1.35 * cos_y + 0.2 * sin_y
+    let mid_door_z = bus.z + 1.35 * sin_y + 0.2 * cos_y
+    let alight_target_x = mid_door_x - 3.6 * cos_y
+    let alight_target_z = mid_door_z + 3.6 * sin_y
+
+    // When doors open at a stop, spawn 1-2 alighting passengers from hidden onboard pool
+    let alighted_spawned: i32 = 0
+    if just_opened_doors && bus.passengers_onboard > 2 {
+        for i in 0..peds.len() {
+            if alighted_spawned >= 2 || bus.passengers_onboard <= 1 {
+                break
+            }
+            if peds[i].state == 4 {
+                let p = peds[i]
+                p.state = 3
+                p.x = mid_door_x
+                p.y = bus.y + 0.16
+                p.z = mid_door_z
+                p.target_x = alight_target_x + alighted_spawned.to_f64() * 0.8 * sin_y
+                p.target_z = alight_target_z + alighted_spawned.to_f64() * 0.8 * cos_y
+                p.route_dist = bus.route_dist
+                p.side_offset = 8.6
+                bus.passengers_onboard -= 1
+                peds[i] = p
+                alighted_spawned += 1
+            }
+        }
+    }
+
+    for i in 0..peds.len() {
+        let p = peds[i]
+        if p.state == 4 {
+            continue
+        }
+
+        if p.state == 0 {
+            // Sidewalk walker
+            p.route_dist += p.walk_dir * p.speed * dt
+            if p.route_dist < bus.route_dist - 105.0 || p.route_dist < 4.0 {
+                p.route_dist = std.f64.clamp(bus.route_dist + 175.0 + (i % 7).to_f64() * 4.0, 6.0, total_len - 5.0)
+            } else if p.route_dist > bus.route_dist + 195.0 || p.route_dist > total_len - 4.0 {
+                p.route_dist = std.f64.clamp(bus.route_dist - 85.0 - (i % 7).to_f64() * 4.0, 5.0, total_len - 6.0)
+            }
+            let pose = sample_route_at_dist(route, p.route_dist, p.seg_hint)
+            p.seg_hint = pose.seg_idx
+            let rx = -pose.fz
+            let rz = pose.fx
+            p.x = pose.x + rx * p.side_offset
+            p.y = pose.y + 0.14
+            p.z = pose.z + rz * p.side_offset
+            p.yaw_deg = std.f64.atan2(pose.fx * p.walk_dir, pose.fz * p.walk_dir) * 180.0 / std.f64.PI
+            p.walk_phase += p.speed * 4.6 * dt
+        } else if p.state == 1 {
+            // Waiting at stop shelter
+            p.walk_phase = 0.0
+            if trip.boarding && p.stop_idx == trip.next_stop_idx {
+                p.state = 2
+            }
+        } else if p.state == 2 {
+            // Walking from shelter to bus front door
+            if !trip.boarding || p.stop_idx != trip.next_stop_idx {
+                // Bus departed; convert back to sidewalk walker or stay
+                if p.stop_idx < stops.len() {
+                    p.state = 0
+                    p.route_dist = stops[p.stop_idx].route_dist
+                }
+            } else {
+                let dx = front_door_x - p.x
+                let dz = front_door_z - p.z
+                let dist = std.f64.sqrt(dx * dx + dz * dz)
+                if dist < 1.15 {
+                    p.state = 4
+                    p.walk_phase = 0.0
+                    bus.passengers_onboard += 1
+                    someone_boarded = true
+                } else {
+                    let step = p.speed * 1.3 * dt
+                    p.x += (dx / dist) * step
+                    p.z += (dz / dist) * step
+                    p.y = bus.y + 0.14
+                    p.yaw_deg = std.f64.atan2(dx, dz) * 180.0 / std.f64.PI
+                    p.walk_phase += p.speed * 5.8 * dt
+                }
+            }
+        } else if p.state == 3 {
+            // Alighting from middle door onto sidewalk
+            let dx = p.target_x - p.x
+            let dz = p.target_z - p.z
+            let dist = std.f64.sqrt(dx * dx + dz * dz)
+            if dist < 0.7 {
+                p.state = 0
+                p.route_dist = bus.route_dist
+            } else {
+                let step = p.speed * dt
+                p.x += (dx / dist) * step
+                p.z += (dz / dist) * step
+                p.y = bus.y + 0.14
+                p.yaw_deg = std.f64.atan2(dx, dz) * 180.0 / std.f64.PI
+                p.walk_phase += p.speed * 5.2 * dt
+            }
+        }
+
+        peds[i] = p
+    }
+
+    someone_boarded
+}

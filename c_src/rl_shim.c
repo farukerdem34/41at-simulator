@@ -615,6 +615,54 @@ void rl_draw_traffic_vehicle(
     rlPopMatrix();
 }
 
+void rl_draw_human(
+    float x, float y, float z,
+    float yaw_deg, float walk_phase,
+    uint8_t coat_r, uint8_t coat_g, uint8_t coat_b,
+    uint8_t pants_r, uint8_t pants_g, uint8_t pants_b
+) {
+    rlPushMatrix();
+    rlTranslatef(x, y, z);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+
+    float swing = sinf(walk_phase) * 28.0f;
+
+    // Left & right legs pivoting at hip (y = 0.76m)
+    rlPushMatrix();
+    rlTranslatef(0.10f, 0.76f, 0.0f);
+    rlRotatef(swing, 1.0f, 0.0f, 0.0f);
+    draw_shaded_box_raw(0.0f, -0.38f, 0.0f, 0.13f, 0.76f, 0.15f, pants_r, pants_g, pants_b);
+    rlPopMatrix();
+
+    rlPushMatrix();
+    rlTranslatef(-0.10f, 0.76f, 0.0f);
+    rlRotatef(-swing, 1.0f, 0.0f, 0.0f);
+    draw_shaded_box_raw(0.0f, -0.38f, 0.0f, 0.13f, 0.76f, 0.15f, pants_r, pants_g, pants_b);
+    rlPopMatrix();
+
+    // Torso / jacket
+    draw_shaded_box_raw(0.0f, 1.06f, 0.0f, 0.38f, 0.56f, 0.22f, coat_r, coat_g, coat_b);
+
+    // Left & right arms pivoting at shoulder (y = 1.28m)
+    rlPushMatrix();
+    rlTranslatef(0.24f, 1.28f, 0.0f);
+    rlRotatef(-swing * 0.8f, 1.0f, 0.0f, 0.0f);
+    draw_shaded_box_raw(0.0f, -0.24f, 0.0f, 0.10f, 0.48f, 0.11f, coat_r, coat_g, coat_b);
+    rlPopMatrix();
+
+    rlPushMatrix();
+    rlTranslatef(-0.24f, 1.28f, 0.0f);
+    rlRotatef(swing * 0.8f, 1.0f, 0.0f, 0.0f);
+    draw_shaded_box_raw(0.0f, -0.24f, 0.0f, 0.10f, 0.48f, 0.11f, coat_r, coat_g, coat_b);
+    rlPopMatrix();
+
+    // Head & hair
+    DrawSphere((Vector3){ 0.0f, 1.48f, 0.0f }, 0.12f, make_color(218, 178, 148, 255));
+    DrawSphere((Vector3){ 0.0f, 1.52f, -0.02f }, 0.115f, make_color(44, 34, 28, 255));
+
+    rlPopMatrix();
+}
+
 void rl_draw_oriented_box(
     float cx, float cy, float cz,
     float yaw_deg, float pitch_deg,

@@ -56,6 +56,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 
         let parked_cars = generate_parked_cars(world.route, world.stops)
         let traffic_cars = init_traffic(world.route, world.total_length, bus.route_dist)
+        let pedestrians = init_pedestrians(world.route, world.stops, world.total_length, bus.route_dist)
         let lamps = generate_street_lamps(world.route)
         let trees = generate_trees(world.route, world.stops)
         let tlights = generate_traffic_lights(world.route, world.stops)
@@ -160,11 +161,23 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             update_traffic(mut traffic_cars, world.route, world.total_length, bus, parked_cars, tlights, sim_time, horn_now, clamped_dt)
             let _thit = resolve_traffic_collisions(mut bus, mut traffic_cars)
 
+            let was_boarding = trip.boarding
             let ev = update_trip_loop(mut trip, bus, world.stops, clamped_dt)
+            let just_opened = !was_boarding && trip.boarding
+            let boarded_now = update_pedestrians(
+                mut pedestrians,
+                mut bus,
+                world.route,
+                world.stops,
+                trip,
+                just_opened,
+                world.total_length,
+                clamped_dt,
+            )
             if ev.play_door && audio.kapi >= 0 {
                 Rl.play_sound(audio.kapi)
             }
-            if ev.play_akbil && audio.akbil >= 0 {
+            if (ev.play_akbil || boarded_now) && audio.akbil >= 0 {
                 Rl.play_sound(audio.akbil)
             }
 
@@ -184,7 +197,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             update_camera(mut cam, bus, mdx, mdy, mouse_look, key_look, clamped_dt)
 
             Rl.begin_drawing()
-            render_world_scene(world, bus, cam, parked_cars, traffic_cars, lamps, trees, tlights, rain_drops, trip, is_wet, sim_time, bus_model)
+            render_world_scene(world, bus, cam, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, rain_drops, trip, is_wet, sim_time, bus_model)
             render_hud(world, bus, trip, is_wet)
             Rl.end_drawing()
         }
