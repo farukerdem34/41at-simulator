@@ -32,3 +32,55 @@ test "load generated 41at dat files" {
         assert world.total_length > 20000.0
     }
 }
+
+test "slope affects acceleration and wet weather reduces braking" {
+    let dry_go = DriveInput { throttle: 1.0, steer: 0.0, handbrake: false, is_wet: false }
+    let a_flat = compute_net_accel(5.0, 0.0, dry_go)
+    let a_up = compute_net_accel(5.0, 0.10, dry_go)
+    let a_down = compute_net_accel(5.0, -0.10, dry_go)
+    assert a_up < a_flat
+    assert a_down > a_flat
+
+    let dry_brake = DriveInput { throttle: -1.0, steer: 0.0, handbrake: false, is_wet: false }
+    let wet_brake = DriveInput { throttle: -1.0, steer: 0.0, handbrake: false, is_wet: true }
+    let b_dry = compute_net_accel(12.0, 0.0, dry_brake)
+    let b_wet = compute_net_accel(12.0, 0.0, wet_brake)
+    // Dry braking has stronger negative acceleration than wet braking
+    assert b_dry < b_wet
+}
+
+test "dynamic route elevation and pitch interpolation" {
+    let route = parse_route_text("0.0 100.0 0.0\n0.0 110.0 100.0\n")?
+    let s = sample_route_pose(route, 0.0, 50.0, 0.0, 0)
+    assert s.y > 104.9 && s.y < 105.1
+    assert s.pitch > 0.09 && s.pitch < 0.11
+    assert s.slope_pct > 9.9 && s.slope_pct < 10.1
+}
+
+test "parked car collision slows bus" {
+    let bus = BusState {
+        x: 1.0,
+        y: 100.0,
+        z: 0.0,
+        yaw: 0.0,
+        pitch: 0.0,
+        speed: 15.0,
+        slope_pct: 0.0,
+        seg_idx: 0,
+        route_dist: 0.0,
+    }
+    let cars: Vec<ParkedCar> = [
+        ParkedCar {
+            x: 2.0,
+            y: 100.0,
+            z: 0.0,
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+            color_idx: 0,
+        },
+    ]
+    let hit = resolve_parked_car_collisions(mut bus, cars)
+    assert hit
+    assert bus.speed < 7.0
+    assert bus.x < 0.0
+}

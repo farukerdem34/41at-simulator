@@ -10,7 +10,7 @@ fn initial_bus_state(world: WorldData) -> BusState {
     } else {
         0.0
     }
-    BusState {
+    let bus = BusState {
         x: x,
         y: y,
         z: z,
@@ -21,6 +21,11 @@ fn initial_bus_state(world: WorldData) -> BusState {
         seg_idx: 0,
         route_dist: 0.0,
     }
+    let s = sample_route_pose(world.route, bus.x, bus.z, bus.yaw, 0)
+    bus.y = s.y
+    bus.pitch = s.pitch
+    bus.slope_pct = s.slope_pct
+    bus
 }
 
 pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
@@ -38,6 +43,10 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             tz: bus.z + fz * 6.0,
         }
 
+        let parked_cars = generate_parked_cars(world.route, world.stops)
+        let rain_drops = init_rain_drops(180, bus.x, bus.y, bus.z)
+        let rain_override = false
+
         let title_bytes = std.bytes.of_str("41AT Istanbul - Ayazaga -> Davutpasa YTU")
         Rl.init_window(1280, 720, title_bytes)
         Rl.set_target_fps(60)
@@ -48,17 +57,20 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         while !Rl.window_should_close() {
             let dt = Rl.get_frame_time().to_f64()
             let clamped_dt = if dt > 0.05 { 0.05 } else { dt }
+            let sim_time = Rl.get_time()
 
-            // Basic Phase 2 preview driving along camera/bus orientation
-            if Rl.is_key_down(KEY_W) || Rl.is_key_down(KEY_UP) {
-                bus.speed += 8.0 * clamped_dt
-            } else if Rl.is_key_down(KEY_S) || Rl.is_key_down(KEY_DOWN) {
-                bus.speed -= 10.0 * clamped_dt
-            } else {
-                bus.speed *= (1.0 - 2.0 * clamped_dt)
+            if Rl.is_key_pressed(KEY_R) {
+                rain_override = !rain_override
             }
-            bus.speed = std.f64.clamp(bus.speed, -6.0, 20.0)
+            let is_wet = is_weather_wet(world.weather, rain_override)
 
+            let throttle: f64 = if Rl.is_key_down(KEY_W) || Rl.is_key_down(KEY_UP) {
+                1.0
+            } else if Rl.is_key_down(KEY_S) || Rl.is_key_down(KEY_DOWN) {
+                -1.0
+            } else {
+                0.0
+            }
             let steer: f64 = if Rl.is_key_down(KEY_A) || Rl.is_key_down(KEY_LEFT) {
                 1.0
             } else if Rl.is_key_down(KEY_D) || Rl.is_key_down(KEY_RIGHT) {
@@ -66,17 +78,25 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             } else {
                 0.0
             }
-            if std.f64.abs(bus.speed) > 0.2 {
-                bus.yaw += steer * 1.1 * clamped_dt
+            let handbrake = Rl.is_key_down(KEY_SPACE)
+            let drive = DriveInput {
+                throttle: throttle,
+                steer: steer,
+                handbrake: handbrake,
+                is_wet: is_wet,
             }
-            bus.x += std.f64.sin(bus.yaw) * bus.speed * clamped_dt
-            bus.z += std.f64.cos(bus.yaw) * bus.speed * clamped_dt
 
+            step_bus_physics(mut bus, world.route, drive, clamped_dt)
+            let _hit = resolve_parked_car_collisions(mut bus, parked_cars)
+
+            if is_wet {
+                update_rain_drops(mut rain_drops, bus, world.weather.wind_kmh, clamped_dt)
+            }
             update_chase_camera(mut cam, bus, clamped_dt)
 
             Rl.begin_drawing()
-            render_world_scene(world, bus, cam, bus_model)
-            let msg = std.bytes.of_str("41AT 3D Sahne - Faz 2 (W/A/S/D)")
+            render_world_scene(world, bus, cam, parked_cars, rain_drops, is_wet, sim_time, bus_model)
+            let msg = std.bytes.of_str("41AT 3D - Faz 3 Fizik (W/S/A/D, SPACE: Fren, R: Yagmur)")
             Rl.draw_text(msg, 20, 20, 20, 20, 20, 20, 255)
             Rl.end_drawing()
         }

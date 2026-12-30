@@ -1,0 +1,331 @@
+namespace at_sim
+
+@derive(Copy)
+pub struct RouteSample {
+    pub y: f64
+    pub pitch: f64
+    pub slope_pct: f64
+    pub seg_idx: u64
+    pub route_dist: f64
+}
+
+pub fn sample_route_pose(
+    route: [RoutePoint],
+    x: f64,
+    z: f64,
+    bus_yaw: f64,
+    hint_idx: u64,
+) -> RouteSample {
+    if route.len() == 0 {
+        return RouteSample {
+            y: 100.0,
+            pitch: 0.0,
+            slope_pct: 0.0,
+            seg_idx: 0,
+            route_dist: 0.0,
+        }
+    }
+    if route.len() == 1 {
+        return RouteSample {
+            y: route[0].y,
+            pitch: 0.0,
+            slope_pct: 0.0,
+            seg_idx: 0,
+            route_dist: 0.0,
+        }
+    }
+
+    let n_segs = route.len() - 1
+    let lo: u64 = if hint_idx > 25 { hint_idx - 25 } else { 0 }
+    let hi_raw = hint_idx + 45
+    let hi: u64 = if hi_raw < n_segs { hi_raw } else { n_segs }
+
+    let best_i: u64 = if hint_idx < n_segs { hint_idx } else { 0 }
+    let best_t: f64 = 0.0
+    let best_d2: f64 = 1.0e18
+
+    for i in lo..hi {
+        let a = route[i]
+        let b = route[i + 1]
+        let dx = b.x - a.x
+        let dz = b.z - a.z
+        let len2 = dx * dx + dz * dz
+        let t_raw = if len2 > 1.0e-6 {
+            ((x - a.x) * dx + (z - a.z) * dz) / len2
+        } else {
+            0.0
+        }
+        let t = std.f64.clamp(t_raw, 0.0, 1.0)
+        let qx = a.x + t * dx
+        let qz = a.z + t * dz
+        let d2 = (x - qx) * (x - qx) + (z - qz) * (z - qz)
+        if d2 < best_d2 {
+            best_d2 = d2
+            best_i = i
+            best_t = t
+        }
+    }
+
+    // Fallback full scan if far from hint window
+    if best_d2 > 45.0 * 45.0 {
+        for i in 0..n_segs {
+            let a = route[i]
+            let b = route[i + 1]
+            let dx = b.x - a.x
+            let dz = b.z - a.z
+            let len2 = dx * dx + dz * dz
+            let t_raw = if len2 > 1.0e-6 {
+                ((x - a.x) * dx + (z - a.z) * dz) / len2
+            } else {
+                0.0
+            }
+            let t = std.f64.clamp(t_raw, 0.0, 1.0)
+            let qx = a.x + t * dx
+            let qz = a.z + t * dz
+            let d2 = (x - qx) * (x - qx) + (z - qz) * (z - qz)
+            if d2 < best_d2 {
+                best_d2 = d2
+                best_i = i
+                best_t = t
+            }
+        }
+    }
+
+    let p0 = route[best_i]
+    let p1 = route[best_i + 1]
+    let y = p0.y + best_t * (p1.y - p0.y)
+    let dx = p1.x - p0.x
+    let dz = p1.z - p0.z
+    let horiz = std.f64.sqrt(dx * dx + dz * dz)
+
+    let pitch: f64 = if horiz > 0.5 {
+        let seg_slope = (p1.y - p0.y) / horiz
+        let fx = std.f64.sin(bus_yaw)
+        let fz = std.f64.cos(bus_yaw)
+        let dir_dot = fx * (dx / horiz) + fz * (dz / horiz)
+        let bus_slope = std.f64.clamp(seg_slope * dir_dot, -0.35, 0.35)
+        std.f64.atan(bus_slope)
+    } else {
+        0.0
+    }
+
+    let slope_pct = std.f64.tan(pitch) * 100.0
+    let rdist = p0.cum_dist + best_t * horiz
+    RouteSample {
+        y: y,
+        pitch: pitch,
+        slope_pct: slope_pct,
+        seg_idx: best_i,
+        route_dist: rdist,
+    }
+}
+
+@derive(Copy)
+pub struct DriveInput {
+    pub throttle: f64
+    pub steer: f64
+    pub handbrake: bool
+    pub is_wet: bool
+}
+
+pub fn compute_net_accel(
+    speed: f64,
+    pitch: f64,
+    input: DriveInput,
+) -> f64 {
+    let grip: f64 = if input.is_wet { 0.55 } else { 1.0 }
+    // Uphill (pitch > 0) pulls backward; downhill (pitch < 0) accelerates forward
+    let slope_accel = -9.81 * std.f64.sin(pitch) * 1.6
+
+    let drive_accel: f64 = if input.handbrake {
+        if speed > 0.05 {
+            -12.5 * grip
+        } else if speed < -0.05 {
+            12.5 * grip
+        } else {
+            -slope_accel
+        }
+    } else if input.throttle > 0.0 {
+        let max_v: f64 = 21.0
+        let headroom = std.f64.clamp(1.0 - (speed / max_v) * 0.45, 0.25, 1.0)
+        5.8 * input.throttle * headroom
+    } else if input.throttle < 0.0 {
+        if speed > 0.35 {
+            // Braking: wet road reduces braking deceleration (increases stopping distance)
+            11.5 * input.throttle * grip
+        } else {
+            // Reverse gear
+            2.8 * input.throttle
+        }
+    } else {
+        0.0
+    }
+
+    let drag = (0.16 * grip + 0.011 * std.f64.abs(speed)) * speed
+    drive_accel + slope_accel - drag
+}
+
+pub fn step_bus_physics(
+    mut bus: BusState,
+    route: [RoutePoint],
+    input: DriveInput,
+    dt: f64,
+) {
+    let net_accel = compute_net_accel(bus.speed, bus.pitch, input)
+    bus.speed += net_accel * dt
+
+    if input.handbrake && std.f64.abs(bus.speed) < 0.25 {
+        bus.speed = 0.0
+    } else if input.throttle == 0.0 && std.f64.abs(bus.speed) < 0.04 && std.f64.abs(bus.pitch) < 0.025 {
+        bus.speed = 0.0
+    }
+    bus.speed = std.f64.clamp(bus.speed, -6.5, 22.0)
+
+    let steer_grip: f64 = if input.is_wet { 0.80 } else { 1.0 }
+    let speed_factor = std.f64.clamp(std.f64.abs(bus.speed) / 5.5, 0.0, 1.0)
+    let dir_sign: f64 = if bus.speed >= -0.05 { 1.0 } else { -1.0 }
+    bus.yaw += input.steer * 1.25 * steer_grip * speed_factor * dir_sign * dt
+
+    bus.x += std.f64.sin(bus.yaw) * bus.speed * dt
+    bus.z += std.f64.cos(bus.yaw) * bus.speed * dt
+
+    let sample = sample_route_pose(route, bus.x, bus.z, bus.yaw, bus.seg_idx)
+    bus.y = sample.y
+    let pitch_alpha = 1.0 - std.f64.exp(-12.0 * dt)
+    bus.pitch += (sample.pitch - bus.pitch) * pitch_alpha
+    bus.slope_pct = std.f64.tan(bus.pitch) * 100.0
+    bus.seg_idx = sample.seg_idx
+    bus.route_dist = sample.route_dist
+}
+
+pub fn generate_parked_cars(route: [RoutePoint], stops: [Stop]) -> Vec<ParkedCar> {
+    let cars: Vec<ParkedCar> = []
+    if route.len() < 2 {
+        return cars
+    }
+
+    let next_target: f64 = 280.0
+    for i in 0..(route.len() - 1) {
+        let p0 = route[i]
+        let p1 = route[i + 1]
+        if p0.cum_dist < next_target {
+            continue
+        }
+        next_target = p0.cum_dist + 380.0
+
+        // Avoid blocking bus stops
+        let near_stop = for s_idx in 0..stops.len() {
+            let st = stops[s_idx]
+            let sdx = st.x - p0.x
+            let sdz = st.z - p0.z
+            if sdx * sdx + sdz * sdz < 45.0 * 45.0 {
+                break true
+            }
+        } else {
+            false
+        }
+        if near_stop {
+            continue
+        }
+
+        let dx = p1.x - p0.x
+        let dz = p1.z - p0.z
+        let horiz = std.f64.sqrt(dx * dx + dz * dz)
+        if horiz < 0.5 {
+            continue
+        }
+        let fx = dx / horiz
+        let fz = dz / horiz
+        // Right side of road lane
+        let rx = -fz
+        let rz = fx
+
+        let cx = p0.x + rx * 2.85
+        let cz = p0.z + rz * 2.85
+        let yaw_deg = std.f64.atan2(fx, fz) * 180.0 / std.f64.PI
+        let pitch_deg = std.f64.atan((p1.y - p0.y) / horiz) * 180.0 / std.f64.PI
+        let cidx = (cars.len() % 4).to_i32()
+        cars.push(ParkedCar {
+            x: cx,
+            y: p0.y,
+            z: cz,
+            yaw_deg: yaw_deg,
+            pitch_deg: pitch_deg,
+            color_idx: cidx,
+        })
+    }
+    cars
+}
+
+pub fn resolve_parked_car_collisions(mut bus: BusState, cars: [ParkedCar]) -> bool {
+    let hit = false
+    for i in 0..cars.len() {
+        let c = cars[i]
+        let dx = bus.x - c.x
+        let dz = bus.z - c.z
+        let d2 = dx * dx + dz * dz
+        if d2 < 3.4 * 3.4 {
+            let dist = std.f64.sqrt(d2)
+            let nx: f64 = if dist > 0.05 { dx / dist } else { 1.0 }
+            let nz: f64 = if dist > 0.05 { dz / dist } else { 0.0 }
+            let push = 3.45 - dist
+            bus.x += nx * push
+            bus.z += nz * push
+            bus.speed *= 0.40
+            hit = true
+        }
+    }
+    hit
+}
+
+pub fn is_weather_wet(w: Weather, rain_override: bool) -> bool {
+    rain_override || w.precip_mm > 0.05 || w.rain_mm > 0.05 || (w.weather_code >= 51 && w.weather_code <= 99)
+}
+
+pub fn init_rain_drops(count: u64, bx: f64, by: f64, bz: f64) -> Vec<RainDrop> {
+    let drops: Vec<RainDrop> = []
+    let seed: u64 = 133742
+    for i in 0..count {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        let fx = (seed % 7000).to_f64() / 100.0 - 35.0
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        let fy = (seed % 2600).to_f64() / 100.0
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        let fz = (seed % 7000).to_f64() / 100.0 - 35.0
+        let spd = 22.0 + (i % 7).to_f64() * 1.4
+        let len = 0.85 + (i % 4).to_f64() * 0.25
+        drops.push(RainDrop {
+            x: bx + fx,
+            y: by + fy,
+            z: bz + fz,
+            speed: spd,
+            length: len,
+        })
+    }
+    drops
+}
+
+pub fn update_rain_drops(mut drops: Vec<RainDrop>, bus: BusState, wind_kmh: f64, dt: f64) {
+    let wind_mps = wind_kmh / 3.6 + 1.2
+    for i in 0..drops.len() {
+        let d = drops[i]
+        d.y -= d.speed * dt
+        d.x += wind_mps * 0.45 * dt
+        d.z += wind_mps * 0.25 * dt
+
+        if d.y < bus.y - 1.5 {
+            d.y = bus.y + 24.5
+        }
+        if d.x < bus.x - 35.0 {
+            d.x += 70.0
+        } else if d.x > bus.x + 35.0 {
+            d.x -= 70.0
+        }
+        if d.z < bus.z - 35.0 {
+            d.z += 70.0
+        } else if d.z > bus.z + 35.0 {
+            d.z -= 70.0
+        }
+        drops[i] = d
+    }
+}
