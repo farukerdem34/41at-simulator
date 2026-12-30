@@ -1,0 +1,142 @@
+namespace at_sim
+
+pub fn parse_route_text(content: str) -> Vec<RoutePoint> fails { std.Malformed } {
+    let pts: Vec<RoutePoint> = []
+    let cum: f64 = 0.0
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split(" ")
+        if parts.len() < 3 {
+            continue
+        }
+        let x = std.num.parse_f64(parts[0])?
+        let y = std.num.parse_f64(parts[1])?
+        let z = std.num.parse_f64(parts[2])?
+        if pts.len() > 0 {
+            let prev = pts[pts.len() - 1]
+            let dx = x - prev.x
+            let dz = z - prev.z
+            cum += std.f64.sqrt(dx * dx + dz * dz)
+        }
+        pts.push(RoutePoint { x: x, y: y, z: z, cum_dist: cum })
+    }
+    pts
+}
+
+pub fn parse_stops_text(content: str) -> Vec<Stop> fails { std.Malformed, std.Overflow } {
+    let stops: Vec<Stop> = []
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split("|")
+        if parts.len() < 6 {
+            continue
+        }
+        let x = std.num.parse_f64(parts[0])?
+        let y = std.num.parse_f64(parts[1])?
+        let z = std.num.parse_f64(parts[2])?
+        let major_i = std.num.parse_i64(parts[3])?
+        let rdist = std.num.parse_f64(parts[4])?
+        let name = parts[5].clone()
+        stops.push(Stop {
+            x: x,
+            y: y,
+            z: z,
+            is_major: major_i != 0,
+            route_dist: rdist,
+            name: name,
+        })
+    }
+    stops
+}
+
+pub fn parse_buildings_text(content: str) -> Vec<Building> fails { std.Malformed, std.Overflow } {
+    let blds: Vec<Building> = []
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split(" ")
+        if parts.len() < 8 {
+            continue
+        }
+        let is_mosque = parts[0] == "mosque"
+        let x = std.num.parse_f64(parts[1])?
+        let y = std.num.parse_f64(parts[2])?
+        let z = std.num.parse_f64(parts[3])?
+        let w = std.num.parse_f64(parts[4])?
+        let h = std.num.parse_f64(parts[5])?
+        let d = std.num.parse_f64(parts[6])?
+        let cidx = std.num.parse_i32(parts[7])?
+        blds.push(Building {
+            is_mosque: is_mosque,
+            x: x,
+            y: y,
+            z: z,
+            width: w,
+            height: h,
+            depth: d,
+            color_idx: cidx,
+        })
+    }
+    blds
+}
+
+pub fn parse_weather_text(content: str) -> Weather fails { std.Malformed, std.Overflow } {
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split("|")
+        if parts.len() >= 6 {
+            return Weather {
+                temp_c: std.num.parse_f64(parts[0])?,
+                precip_mm: std.num.parse_f64(parts[1])?,
+                rain_mm: std.num.parse_f64(parts[2])?,
+                wind_kmh: std.num.parse_f64(parts[3])?,
+                weather_code: std.num.parse_i64(parts[4])?,
+                label: parts[5].clone(),
+            }
+        }
+    }
+    Weather {
+        temp_c: 14.0,
+        precip_mm: 0.0,
+        rain_mm: 0.0,
+        wind_kmh: 8.0,
+        weather_code: 1,
+        label: "Az Bulutlu",
+    }
+}
+
+pub fn load_world_data() -> WorldData needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let route_txt = std.sys.Fs.read_text("data/route3d.dat")?
+    let stops_txt = std.sys.Fs.read_text("data/stops3d.dat")?
+    let buildings_txt = std.sys.Fs.read_text("data/buildings3d.dat")?
+    let weather_txt = std.sys.Fs.read_text("data/weather.dat")?
+
+    let route = parse_route_text(route_txt)?
+    let stops = parse_stops_text(stops_txt)?
+    let buildings = parse_buildings_text(buildings_txt)?
+    let weather = parse_weather_text(weather_txt)?
+
+    let total_len: f64 = if route.len() > 0 { route[route.len() - 1].cum_dist } else { 0.0 }
+    WorldData {
+        route: route,
+        stops: stops,
+        buildings: buildings,
+        weather: weather,
+        total_length: total_len,
+    }
+}

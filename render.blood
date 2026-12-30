@@ -1,0 +1,240 @@
+namespace at_sim
+
+pub fn update_chase_camera(mut cam: CameraState, bus: BusState, dt: f64) {
+    let fx = std.f64.sin(bus.yaw)
+    let fz = std.f64.cos(bus.yaw)
+
+    // Position 15m behind and 6.5m above the bus
+    let desired_px = bus.x - fx * 15.0
+    let desired_py = bus.y + 6.5 - std.f64.sin(bus.pitch) * 4.0
+    let desired_pz = bus.z - fz * 15.0
+
+    let desired_tx = bus.x + fx * 6.0
+    let desired_ty = bus.y + 2.2
+    let desired_tz = bus.z + fz * 6.0
+
+    let alpha_pos = 1.0 - std.f64.exp(-6.0 * dt)
+    let alpha_tgt = 1.0 - std.f64.exp(-10.0 * dt)
+
+    cam.px += (desired_px - cam.px) * alpha_pos
+    cam.py += (desired_py - cam.py) * alpha_pos
+    cam.pz += (desired_pz - cam.pz) * alpha_pos
+
+    cam.tx += (desired_tx - cam.tx) * alpha_tgt
+    cam.ty += (desired_ty - cam.ty) * alpha_tgt
+    cam.tz += (desired_tz - cam.tz) * alpha_tgt
+}
+
+fn draw_iett_stop(s: Stop) needs { Rl } {
+    let x = s.x.to_f32()
+    let y = s.y.to_f32()
+    let z = s.z.to_f32()
+
+    // Small concrete stop platform next to stop pole
+    Rl.draw_cube(x, y + 0.12, z, 2.2, 0.24, 3.2, 165, 168, 174, 255)
+
+    // IETT blue pole
+    Rl.draw_cylinder(x, y + 0.24, z, 0.08, 0.08, 3.2, 8, 18, 86, 175, 255)
+    // IETT yellow sign board at top
+    Rl.draw_cube(x, y + 3.15, z, 0.95, 0.65, 0.14, 245, 198, 28, 255)
+    // Blue inner stripe on sign
+    Rl.draw_cube(x, y + 3.15, z, 0.80, 0.22, 0.16, 18, 86, 175, 255)
+
+    // Major stops get a red-and-white simitci cart nearby
+    if s.is_major {
+        let sx = x + 2.4
+        let sz = z + 1.4
+        // Cart wheels
+        Rl.draw_cylinder(sx - 0.55, y + 0.28, sz, 0.28, 0.28, 0.12, 10, 35, 35, 38, 255)
+        Rl.draw_cylinder(sx + 0.55, y + 0.28, sz, 0.28, 0.28, 0.12, 10, 35, 35, 38, 255)
+        // Red lower cart body
+        Rl.draw_cube(sx, y + 0.72, sz, 1.4, 0.65, 0.9, 205, 36, 36, 255)
+        // White glass/display frame
+        Rl.draw_cube(sx, y + 1.32, sz, 1.32, 0.55, 0.82, 244, 244, 244, 255)
+        // Canopy posts
+        Rl.draw_cube(sx - 0.62, y + 1.78, sz - 0.36, 0.06, 0.65, 0.06, 220, 220, 220, 255)
+        Rl.draw_cube(sx + 0.62, y + 1.78, sz - 0.36, 0.06, 0.65, 0.06, 220, 220, 220, 255)
+        Rl.draw_cube(sx - 0.62, y + 1.78, sz + 0.36, 0.06, 0.65, 0.06, 220, 220, 220, 255)
+        Rl.draw_cube(sx + 0.62, y + 1.78, sz + 0.36, 0.06, 0.65, 0.06, 220, 220, 220, 255)
+        // Red & white striped canopy roof
+        Rl.draw_cube(sx - 0.38, y + 2.15, sz, 0.76, 0.12, 1.15, 210, 38, 38, 255)
+        Rl.draw_cube(sx + 0.38, y + 2.15, sz, 0.76, 0.12, 1.15, 248, 248, 248, 255)
+    }
+}
+
+fn draw_building(b: Building) needs { Rl } {
+    let x = b.x.to_f32()
+    let y = b.y.to_f32()
+    let z = b.z.to_f32()
+    let w = b.width.to_f32()
+    let h = b.height.to_f32()
+    let d = b.depth.to_f32()
+
+    if b.is_mosque {
+        // Prayer hall base block (warm limestone)
+        let base_h = h * 0.62
+        Rl.draw_cube(x, y + base_h * 0.5, z, w, base_h, d, 238, 230, 212, 255)
+
+        // Central dome (sphere)
+        let dome_r = (if w < d { w } else { d }) * 0.36
+        Rl.draw_sphere(x, y + base_h + dome_r * 0.25, z, dome_r, 95, 110, 124, 255)
+
+        // Minaret shaft (cylinder) + conical spire (kulah)
+        let mx = x + w * 0.45
+        let mz = z + d * 0.45
+        let shaft_h = h * 1.15
+        Rl.draw_cylinder(mx, y + shaft_h * 0.5, mz, 0.85, 1.05, shaft_h, 12, 235, 228, 212, 255)
+        // Minaret balcony (serefe)
+        Rl.draw_cylinder(mx, y + shaft_h * 0.78, mz, 1.35, 1.15, 0.6, 12, 210, 202, 185, 255)
+        // Conical roof
+        let spire_h: f32 = 4.5
+        Rl.draw_cylinder(mx, y + shaft_h + spire_h * 0.5, mz, 0.02, 0.95, spire_h, 12, 70, 82, 95, 255)
+    } else {
+        // Apartman palette: cream, pale yellow, salmon, pale gray
+        let r: u8 = match b.color_idx {
+            0 => 242,
+            1 => 244,
+            2 => 235,
+            _ => 205,
+        }
+        let g: u8 = match b.color_idx {
+            0 => 232,
+            1 => 230,
+            2 => 180,
+            _ => 210,
+        }
+        let bl: u8 = match b.color_idx {
+            0 => 210,
+            1 => 175,
+            2 => 158,
+            _ => 214,
+        }
+
+        // Building body
+        Rl.draw_cube(x, y + h * 0.5, z, w, h, d, r, g, bl, 255)
+        // Terracotta / tile roof (kiremit rengi)
+        let roof_h: f32 = 1.2
+        Rl.draw_cube(x, y + h + roof_h * 0.5, z, w + 0.6, roof_h, d + 0.6, 182, 82, 56, 255)
+    }
+}
+
+fn draw_bus_fallback(bus: BusState) needs { Rl } {
+    let cx = bus.x.to_f32()
+    let cy = bus.y.to_f32()
+    let cz = bus.z.to_f32()
+    let yaw_deg = (bus.yaw * 180.0 / std.f64.PI).to_f32()
+    let pitch_deg = (bus.pitch * 180.0 / std.f64.PI).to_f32()
+
+    // Chassis & 4 wheels
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, -1.15, 0.45, 3.2, 0.35, 0.9, 0.9, 25, 25, 28, 255)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 1.15, 0.45, 3.2, 0.35, 0.9, 0.9, 25, 25, 28, 255)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, -1.15, 0.45, -3.2, 0.35, 0.9, 0.9, 25, 25, 28, 255)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 1.15, 0.45, -3.2, 0.35, 0.9, 0.9, 25, 25, 28, 255)
+
+    // IETT Yellow main body
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 0.0, 1.85, 0.0, 2.55, 2.75, 11.4, 245, 198, 28, 255)
+    // White roof cap
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 0.0, 3.28, 0.0, 2.45, 0.14, 11.2, 242, 244, 246, 255)
+
+    // Black window strips (left, right, front windshield, rear)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, -1.29, 2.15, -0.1, 0.05, 1.15, 9.8, 24, 30, 38, 255)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 1.29, 2.15, -0.1, 0.05, 1.15, 9.8, 24, 30, 38, 255)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 0.0, 2.05, 5.71, 2.38, 1.45, 0.06, 24, 30, 38, 255)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 0.0, 2.15, -5.71, 2.20, 0.95, 0.06, 24, 30, 38, 255)
+
+    // Orange 41AT LED destination board at upper front
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 0.0, 2.98, 5.73, 1.45, 0.34, 0.08, 255, 132, 0, 255)
+
+    // Front headlights & rear brake lights
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, -0.92, 0.85, 5.72, 0.36, 0.22, 0.06, 255, 248, 205, 255)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 0.92, 0.85, 5.72, 0.36, 0.22, 0.06, 255, 248, 205, 255)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, -0.92, 0.90, -5.72, 0.38, 0.24, 0.06, 225, 28, 28, 255)
+    Rl.draw_oriented_box(cx, cy, cz, yaw_deg, pitch_deg, 0.92, 0.90, -5.72, 0.38, 0.24, 0.06, 225, 28, 28, 255)
+}
+
+pub fn render_world_scene(
+    world: WorldData,
+    bus: BusState,
+    cam: CameraState,
+    bus_model_handle: i32,
+) needs { Rl } {
+    Rl.clear_background(135, 185, 235, 255)
+
+    Rl.begin_mode3d(
+        cam.px.to_f32(),
+        cam.py.to_f32(),
+        cam.pz.to_f32(),
+        cam.tx.to_f32(),
+        cam.ty.to_f32(),
+        cam.tz.to_f32(),
+        55.0,
+    )
+
+    // Local ground plane under bus
+    Rl.draw_plane(bus.x.to_f32(), (bus.y - 0.15).to_f32(), bus.z.to_f32(), 900.0, 900.0, 88, 128, 76, 255)
+
+    // Road segments within 380m of bus
+    let cull_road2: f64 = 380.0 * 380.0
+    if world.route.len() > 1 {
+        for i in 0..(world.route.len() - 1) {
+            let p1 = world.route[i]
+            let p2 = world.route[i + 1]
+            let dx = p1.x - bus.x
+            let dz = p1.z - bus.z
+            if dx * dx + dz * dz <= cull_road2 {
+                let draw_dash = (i % 2) == 0
+                Rl.draw_road_quad(
+                    p1.x.to_f32(),
+                    p1.y.to_f32(),
+                    p1.z.to_f32(),
+                    p2.x.to_f32(),
+                    p2.y.to_f32(),
+                    p2.z.to_f32(),
+                    4.5,
+                    draw_dash,
+                )
+            }
+        }
+    }
+
+    // Stops within 320m
+    let cull_stop2: f64 = 320.0 * 320.0
+    for i in 0..world.stops.len() {
+        let s = world.stops[i]
+        let dx = s.x - bus.x
+        let dz = s.z - bus.z
+        if dx * dx + dz * dz <= cull_stop2 {
+            draw_iett_stop(s)
+        }
+    }
+
+    // Buildings within 320m
+    let cull_bld2: f64 = 320.0 * 320.0
+    for i in 0..world.buildings.len() {
+        let b = world.buildings[i]
+        let dx = b.x - bus.x
+        let dz = b.z - bus.z
+        if dx * dx + dz * dz <= cull_bld2 {
+            draw_building(b)
+        }
+    }
+
+    // 41AT Bus
+    if bus_model_handle >= 0 {
+        let yaw_deg = (bus.yaw * 180.0 / std.f64.PI).to_f32()
+        let pitch_deg = (bus.pitch * 180.0 / std.f64.PI).to_f32()
+        Rl.draw_model_oriented(
+            bus_model_handle,
+            bus.x.to_f32(),
+            bus.y.to_f32(),
+            bus.z.to_f32(),
+            yaw_deg,
+            pitch_deg,
+            1.0,
+        )
+    } else {
+        draw_bus_fallback(bus)
+    }
+
+    Rl.end_mode3d()
+}

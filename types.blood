@@ -1,0 +1,96 @@
+namespace at_sim
+
+@derive(Copy)
+pub struct RoutePoint {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub cum_dist: f64
+}
+
+pub struct Stop {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub is_major: bool
+    pub route_dist: f64
+    pub name: str
+}
+
+@derive(Copy)
+pub struct Building {
+    pub is_mosque: bool
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub width: f64
+    pub height: f64
+    pub depth: f64
+    pub color_idx: i32
+}
+
+pub struct Weather {
+    pub temp_c: f64
+    pub precip_mm: f64
+    pub rain_mm: f64
+    pub wind_kmh: f64
+    pub weather_code: i64
+    pub label: str
+}
+
+pub struct BusState {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw: f64
+    pub pitch: f64
+    pub speed: f64
+    pub slope_pct: f64
+    pub seg_idx: u64
+    pub route_dist: f64
+}
+
+@derive(Copy)
+pub struct CameraState {
+    pub px: f64
+    pub py: f64
+    pub pz: f64
+    pub tx: f64
+    pub ty: f64
+    pub tz: f64
+}
+
+@derive(Copy)
+pub struct ParkedCar {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub yaw_deg: f64
+    pub pitch_deg: f64
+    pub color_idx: i32
+}
+
+@derive(Copy)
+pub struct RainDrop {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub speed: f64
+    pub length: f64
+}
+
+@derive(Copy)
+pub struct AudioHandles {
+    pub akbil: i32
+    pub kapi: i32
+    pub korna: i32
+    pub anons: i32
+}
+
+pub struct WorldData {
+    pub route: Vec<RoutePoint>
+    pub stops: Vec<Stop>
+    pub buildings: Vec<Building>
+    pub weather: Weather
+    pub total_length: f64
+}

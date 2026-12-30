@@ -1,13 +1,89 @@
 namespace at_sim
 
-pub fn greet() -> str {
-    "hello from at_sim\n"
+fn initial_bus_state(world: WorldData) -> BusState {
+    let x: f64 = if world.route.len() > 0 { world.route[0].x } else { 0.0 }
+    let y: f64 = if world.route.len() > 0 { world.route[0].y } else { 100.0 }
+    let z: f64 = if world.route.len() > 0 { world.route[0].z } else { 0.0 }
+    let yaw: f64 = if world.route.len() > 1 {
+        let p1 = world.route[1]
+        std.f64.atan2(p1.x - x, p1.z - z)
+    } else {
+        0.0
+    }
+    BusState {
+        x: x,
+        y: y,
+        z: z,
+        yaw: yaw,
+        pitch: 0.0,
+        speed: 0.0,
+        slope_pct: 0.0,
+        seg_idx: 0,
+        route_dist: 0.0,
+    }
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
-}
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host, Rl } {
+        let world = load_world_data()?
+        let bus = initial_bus_state(world)
+        let fx = std.f64.sin(bus.yaw)
+        let fz = std.f64.cos(bus.yaw)
+        let cam = CameraState {
+            px: bus.x - fx * 15.0,
+            py: bus.y + 6.5,
+            pz: bus.z - fz * 15.0,
+            tx: bus.x + fx * 6.0,
+            ty: bus.y + 2.2,
+            tz: bus.z + fz * 6.0,
+        }
 
-test "greets" {
-    assert greet() == "hello from at_sim\n"
+        let title_bytes = std.bytes.of_str("41AT Istanbul - Ayazaga -> Davutpasa YTU")
+        Rl.init_window(1280, 720, title_bytes)
+        Rl.set_target_fps(60)
+
+        let glb_bytes = std.bytes.of_str("assets/bus.glb")
+        let bus_model = Rl.load_model(glb_bytes)
+
+        while !Rl.window_should_close() {
+            let dt = Rl.get_frame_time().to_f64()
+            let clamped_dt = if dt > 0.05 { 0.05 } else { dt }
+
+            // Basic Phase 2 preview driving along camera/bus orientation
+            if Rl.is_key_down(KEY_W) || Rl.is_key_down(KEY_UP) {
+                bus.speed += 8.0 * clamped_dt
+            } else if Rl.is_key_down(KEY_S) || Rl.is_key_down(KEY_DOWN) {
+                bus.speed -= 10.0 * clamped_dt
+            } else {
+                bus.speed *= (1.0 - 2.0 * clamped_dt)
+            }
+            bus.speed = std.f64.clamp(bus.speed, -6.0, 20.0)
+
+            let steer: f64 = if Rl.is_key_down(KEY_A) || Rl.is_key_down(KEY_LEFT) {
+                1.0
+            } else if Rl.is_key_down(KEY_D) || Rl.is_key_down(KEY_RIGHT) {
+                -1.0
+            } else {
+                0.0
+            }
+            if std.f64.abs(bus.speed) > 0.2 {
+                bus.yaw += steer * 1.1 * clamped_dt
+            }
+            bus.x += std.f64.sin(bus.yaw) * bus.speed * clamped_dt
+            bus.z += std.f64.cos(bus.yaw) * bus.speed * clamped_dt
+
+            update_chase_camera(mut cam, bus, clamped_dt)
+
+            Rl.begin_drawing()
+            render_world_scene(world, bus, cam, bus_model)
+            let msg = std.bytes.of_str("41AT 3D Sahne - Faz 2 (W/A/S/D)")
+            Rl.draw_text(msg, 20, 20, 20, 20, 20, 20, 255)
+            Rl.end_drawing()
+        }
+
+        if bus_model >= 0 {
+            Rl.unload_model(bus_model)
+        }
+        Rl.close_window()
+    }
 }
