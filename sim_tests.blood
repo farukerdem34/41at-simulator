@@ -301,3 +301,18 @@ test "pedestrians walk on sidewalks and board bus when doors open at stop" {
     assert bus.passengers_onboard > 14
     assert peds[0].z != w0_z
 }
+
+test "atmosphere time-of-day presets and lighting curves" {
+    let noon = compute_atmosphere(13.0, false)
+    let golden = compute_atmosphere(17.2, false)
+    let night = compute_atmosphere(21.5, false)
+
+    assert noon.sun_factor > 0.9
+    assert noon.night_factor < 0.05
+    assert golden.warmth > 0.25
+    assert night.night_factor > 0.85
+    assert night.sun_factor < 0.45
+    assert format_clock_hm(17.2) == "17:12"
+    assert next_time_preset(8.5) == 13.0
+    assert next_time_preset(21.5) == 8.5
+}

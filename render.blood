@@ -261,15 +261,25 @@ pub fn render_world_scene(
     tlights: [TrafficLight],
     drops: [RainDrop],
     trip: TripState,
+    atmo: AtmoState,
     is_wet: bool,
     sim_time: f64,
     bus_model_handle: i32,
 ) needs { Rl } {
-    if is_wet {
-        Rl.clear_background(92, 106, 122, 255)
-    } else {
-        Rl.clear_background(148, 194, 236, 255)
-    }
+    Rl.clear_background(atmo.horizon_r, atmo.horizon_g, atmo.horizon_b, 255)
+    let fog_dist: f32 = if is_wet { 280.0 } else { 420.0 }
+    Rl.set_atmosphere(
+        cam.px.to_f32(),
+        cam.py.to_f32(),
+        cam.pz.to_f32(),
+        atmo.fog_r,
+        atmo.fog_g,
+        atmo.fog_b,
+        atmo.sun_factor.to_f32(),
+        atmo.night_factor.to_f32(),
+        atmo.warmth.to_f32(),
+        fog_dist,
+    )
 
     // Right vector in XZ for bus yaw: (-cos(yaw), sin(yaw))
     let rx = -std.f64.cos(bus.yaw)
@@ -294,12 +304,26 @@ pub fn render_world_scene(
         fovy,
     )
 
+    Rl.draw_sky_dome(
+        cam.px.to_f32(),
+        cam.py.to_f32(),
+        cam.pz.to_f32(),
+        atmo.zenith_r,
+        atmo.zenith_g,
+        atmo.zenith_b,
+        atmo.horizon_r,
+        atmo.horizon_g,
+        atmo.horizon_b,
+        atmo.sun_elev.to_f32(),
+        atmo.sun_azim.to_f32(),
+        atmo.night_factor.to_f32(),
+    )
+
     // Distant valley base plane safely below Istanbul's lowest route altitude (0m) so downhill roads never clip
-    if is_wet {
-        Rl.draw_plane(bus.x.to_f32(), -18.0, bus.z.to_f32(), 1400.0, 1400.0, 54, 74, 50, 255)
-    } else {
-        Rl.draw_plane(bus.x.to_f32(), -18.0, bus.z.to_f32(), 1400.0, 1400.0, 72, 102, 62, 255)
-    }
+    let g_r = ((if is_wet { 54.0 } else { 72.0 }) * atmo.sun_factor).to_u8()
+    let g_g = ((if is_wet { 74.0 } else { 102.0 }) * atmo.sun_factor).to_u8()
+    let g_b = ((if is_wet { 50.0 } else { 62.0 }) * atmo.sun_factor).to_u8()
+    Rl.draw_plane(bus.x.to_f32(), -18.0, bus.z.to_f32(), 1400.0, 1400.0, g_r, g_g, g_b, 255)
 
     // Miter-joined, Z-fighting-free two-way Istanbul avenue within 460m of bus
     let cull_road2: f64 = 460.0 * 460.0
@@ -349,7 +373,7 @@ pub fn render_world_scene(
 
     // Street lamps, trees, and traffic lights
     let cull_prop2: f64 = 300.0 * 300.0
-    let lamps_lit = is_wet || bus.headlights_on
+    let lamps_lit = is_wet || bus.headlights_on || atmo.night_factor > 0.25
     for i in 0..lamps.len() {
         let lm = lamps[i]
         let dx = lm.x - bus.x
@@ -400,7 +424,7 @@ pub fn render_world_scene(
     }
 
     // Live bidirectional Istanbul traffic
-    let headlights = is_wet || bus.headlights_on
+    let headlights = is_wet || bus.headlights_on || atmo.night_factor > 0.25
     for i in 0..traffic.len() {
         let tc = traffic[i]
         let dx = tc.x - bus.x
@@ -438,6 +462,17 @@ pub fn render_world_scene(
     let yaw_deg = (bus.yaw * 180.0 / std.f64.PI).to_f32()
     let pitch_deg = ((bus.pitch + bus.pitch_dyn) * 180.0 / std.f64.PI).to_f32()
     let roll_deg = (bus.roll * 180.0 / std.f64.PI).to_f32()
+    let beam_int: f64 = if bus.headlights_on { 1.0 } else if atmo.night_factor > 0.35 { atmo.night_factor } else { 0.0 }
+    if beam_int > 0.05 {
+        Rl.draw_headlight_beams(
+            bus.x.to_f32(),
+            bus.y.to_f32(),
+            bus.z.to_f32(),
+            yaw_deg,
+            pitch_deg,
+            beam_int.to_f32(),
+        )
+    }
     if cam.first_person {
         Rl.draw_cockpit(
             bus.x.to_f32(),
@@ -555,6 +590,7 @@ pub fn render_hud(
     bus: BusState,
     trip: TripState,
     opts: HudOptions,
+    time_hours: f64,
     sim_time: f64,
 ) needs { Rl } {
     if !opts.show_hud {
@@ -581,20 +617,21 @@ pub fn render_hud(
         Rl.draw_rect(18, 48, bar_w, 2, 224, 174, 46, 235)
     }
 
-    // Top-right: quiet environment readout (temperature, grade %, wet surface)
+    // Top-right: quiet environment readout (clock, temperature, grade %, wet surface)
+    let clk = format_clock_hm(time_hours)
     let temp_s = fmt_fixed_1(world.weather.temp_c)
     let slope_sign = if bus.slope_pct >= 0.05 { "+" } else { "" }
     let slope_s = fmt_fixed_1(bus.slope_pct)
     let env_txt = if opts.is_wet {
-        "${temp_s} C  |  ${slope_sign}${slope_s}%  |  ISLAK"
+        "${clk}  |  ${temp_s} C  |  ${slope_sign}${slope_s}%  |  ISLAK"
     } else {
-        "${temp_s} C  |  ${slope_sign}${slope_s}%"
+        "${clk}  |  ${temp_s} C  |  ${slope_sign}${slope_s}%"
     }
-    Rl.draw_rect(1042, 16, 220, 28, 14, 16, 20, 150)
+    Rl.draw_rect(984, 16, 278, 28, 14, 16, 20, 150)
     let er: u8 = if opts.is_wet { 160 } else { 205 }
     let eg: u8 = if opts.is_wet { 204 } else { 210 }
     let eb: u8 = if opts.is_wet { 236 } else { 216 }
-    Rl.draw_text(std.bytes.of_str(env_txt), 1054, 23, 14, er, eg, eb, 245)
+    Rl.draw_text(std.bytes.of_str(env_txt), 996, 23, 14, er, eg, eb, 245)
 
     // Bottom-right: minimal automotive instrument cluster
     Rl.draw_rect(1026, 610, 236, 92, 12, 14, 18, 185)

@@ -20,6 +20,13 @@ static Music g_engine_music;
 static bool g_engine_loaded = false;
 static bool g_audio_ready = false;
 
+static float g_cam_x = 0.0f, g_cam_y = 0.0f, g_cam_z = 0.0f;
+static float g_fog_r = 168.0f, g_fog_g = 198.0f, g_fog_b = 226.0f;
+static float g_sun_factor = 1.0f;
+static float g_night_factor = 0.0f;
+static float g_warmth = 0.0f;
+static float g_fog_dist = 420.0f;
+
 static void copy_cstr(const uint8_t *ptr, size_t len, char *out, size_t out_cap) {
     if (out_cap == 0) return;
     if (ptr == NULL || len == 0) {
@@ -42,11 +49,161 @@ static uint8_t clamp_u8(float v) {
     return (uint8_t)v;
 }
 
+void rl_set_atmosphere(
+    float cam_x, float cam_y, float cam_z,
+    uint8_t fog_r, uint8_t fog_g, uint8_t fog_b,
+    float sun_factor, float night_factor, float warmth, float fog_dist
+) {
+    g_cam_x = cam_x;
+    g_cam_y = cam_y;
+    g_cam_z = cam_z;
+    g_fog_r = (float)fog_r;
+    g_fog_g = (float)fog_g;
+    g_fog_b = (float)fog_b;
+    g_sun_factor = sun_factor;
+    g_night_factor = night_factor;
+    g_warmth = warmth;
+    g_fog_dist = (fog_dist > 40.0f) ? fog_dist : 40.0f;
+}
+
+static void apply_atmo_color(float wx, float wy, float wz, uint8_t r, uint8_t g, uint8_t b, uint8_t *or_, uint8_t *og, uint8_t *ob) {
+    (void)wy;
+    float sun_r = (float)r * g_sun_factor * (1.0f + g_warmth * 0.14f);
+    float sun_g = (float)g * g_sun_factor * (1.0f + g_warmth * 0.03f);
+    float sun_b = (float)b * g_sun_factor * (1.0f - g_warmth * 0.10f);
+
+    float dx = wx - g_cam_x;
+    float dz = wz - g_cam_z;
+    float dist = sqrtf(dx * dx + dz * dz);
+    float fog = 1.0f - expf(-dist / g_fog_dist);
+    if (fog > 0.88f) fog = 0.88f;
+
+    *or_ = clamp_u8(sun_r + (g_fog_r - sun_r) * fog);
+    *og = clamp_u8(sun_g + (g_fog_g - sun_g) * fog);
+    *ob = clamp_u8(sun_b + (g_fog_b - sun_b) * fog);
+}
+
+static void apply_fog_only(float wx, float wz, uint8_t r, uint8_t g, uint8_t b, uint8_t *or_, uint8_t *og, uint8_t *ob) {
+    float dx = wx - g_cam_x;
+    float dz = wz - g_cam_z;
+    float dist = sqrtf(dx * dx + dz * dz);
+    float fog = 1.0f - expf(-dist / (g_fog_dist * 1.35f));
+    if (fog > 0.78f) fog = 0.78f;
+    *or_ = clamp_u8((float)r + (g_fog_r - (float)r) * fog);
+    *og = clamp_u8((float)g + (g_fog_g - (float)g) * fog);
+    *ob = clamp_u8((float)b + (g_fog_b - (float)b) * fog);
+}
+
+void rl_draw_sky_dome(
+    float cx, float cy, float cz,
+    uint8_t zr, uint8_t zg, uint8_t zb,
+    uint8_t hr, uint8_t hg, uint8_t hb,
+    float sun_elev, float sun_azim, float night_factor
+) {
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+
+    const float R = 750.0f;
+    const int segs = 24;
+    float mr = (float)hr * 0.55f + (float)zr * 0.45f;
+    float mg = (float)hg * 0.55f + (float)zg * 0.45f;
+    float mb = (float)hb * 0.55f + (float)zb * 0.45f;
+
+    // Lower band: below horizon (-0.25) -> horizon (0.0) -> mid (0.38) -> zenith (1.0)
+    float ring_y[4] = { -0.25f * R, 0.02f * R, 0.42f * R, 0.98f * R };
+    float ring_r[4] = { R, R, R * 0.86f, 0.08f * R };
+    uint8_t rr[4] = { hr, hr, clamp_u8(mr), zr };
+    uint8_t rg[4] = { hg, hg, clamp_u8(mg), zg };
+    uint8_t rb[4] = { hb, hb, clamp_u8(mb), zb };
+
+    for (int band = 0; band < 3; band++) {
+        rlBegin(RL_QUADS);
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float)i * (2.0f * 3.14159265f / (float)segs);
+            float a1 = (float)(i + 1) * (2.0f * 3.14159265f / (float)segs);
+            float c0 = cosf(a0), s0 = sinf(a0);
+            float c1 = cosf(a1), s1 = sinf(a1);
+
+            rlColor4ub(rr[band], rg[band], rb[band], 255);
+            rlVertex3f(cx + c0 * ring_r[band], cy + ring_y[band], cz + s0 * ring_r[band]);
+            rlVertex3f(cx + c1 * ring_r[band], cy + ring_y[band], cz + s1 * ring_r[band]);
+
+            rlColor4ub(rr[band + 1], rg[band + 1], rb[band + 1], 255);
+            rlVertex3f(cx + c1 * ring_r[band + 1], cy + ring_y[band + 1], cz + s1 * ring_r[band + 1]);
+            rlVertex3f(cx + c0 * ring_r[band + 1], cy + ring_y[band + 1], cz + s0 * ring_r[band + 1]);
+        }
+        rlEnd();
+    }
+
+    // Sun disc + warm halo
+    if (sun_elev > -0.15f) {
+        float sr_dist = 620.0f;
+        float horiz_r = cosf(asinf(fmaxf(-0.9f, fminf(0.95f, sun_elev)))) * sr_dist;
+        float sx = cx + cosf(sun_azim) * horiz_r;
+        float sy = cy + fmaxf(-0.08f, sun_elev) * sr_dist;
+        float sz = cz + sinf(sun_azim) * horiz_r;
+        DrawSphere((Vector3){ sx, sy, sz }, 34.0f, make_color(255, 224, 150, 95));
+        DrawSphere((Vector3){ sx, sy, sz }, 16.0f, make_color(255, 246, 210, 245));
+    }
+
+    // Night moon + stars
+    if (night_factor > 0.25f) {
+        uint8_t sa = clamp_u8(night_factor * 220.0f);
+        DrawSphere((Vector3){ cx - 320.0f, cy + 360.0f, cz - 280.0f }, 14.0f, make_color(235, 240, 250, sa));
+        for (int i = 0; i < 42; i++) {
+            float ang = (float)i * 2.39996f;
+            float elev = 0.22f + (float)((i * 19) % 68) / 100.0f;
+            float dist = 640.0f;
+            float hr_s = cosf(elev) * dist;
+            float stx = cx + cosf(ang) * hr_s;
+            float sty = cy + sinf(elev) * dist;
+            float stz = cz + sinf(ang) * hr_s;
+            DrawCube((Vector3){ stx, sty, stz }, 2.2f, 2.2f, 2.2f, make_color(235, 242, 255, sa));
+        }
+    }
+
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
+}
+
+void rl_draw_headlight_beams(float cx, float cy, float cz, float yaw_deg, float pitch_deg, float intensity) {
+    if (intensity < 0.05f) return;
+    uint8_t a_near = clamp_u8(intensity * 92.0f);
+    uint8_t a_far = clamp_u8(intensity * 10.0f);
+
+    rlPushMatrix();
+    rlTranslatef(cx, cy, cz);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+    rlRotatef(-pitch_deg, 1.0f, 0.0f, 0.0f);
+
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    rlBegin(RL_QUADS);
+    // Left & right low-beam light carpets projected ahead onto asphalt
+    float lx_arr[2] = { -0.92f, 0.92f };
+    for (int k = 0; k < 2; k++) {
+        float lx = lx_arr[k];
+        rlColor4ub(255, 244, 198, a_near);
+        rlVertex3f(lx - 0.28f, 0.12f, 5.85f);
+        rlVertex3f(lx + 0.28f, 0.12f, 5.85f);
+        rlColor4ub(255, 244, 198, a_far);
+        rlVertex3f(lx + 2.8f, 0.08f, 34.0f);
+        rlVertex3f(lx - 2.8f, 0.08f, 34.0f);
+    }
+    rlEnd();
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
+    rlPopMatrix();
+}
+
 static void draw_shaded_box_raw(
     float cx, float cy, float cz,
     float sx, float sy, float sz,
     uint8_t r, uint8_t g, uint8_t b
 ) {
+    uint8_t ar, ag, ab;
+    apply_atmo_color(cx, cy, cz, r, g, b, &ar, &ag, &ab);
+
     float hx = sx * 0.5f;
     float hy = sy * 0.5f;
     float hz = sz * 0.5f;
@@ -58,7 +215,7 @@ static void draw_shaded_box_raw(
     rlBegin(RL_QUADS);
 
     // Top (+Y): warm sunlit
-    rlColor4ub(clamp_u8(r * 1.06f), clamp_u8(g * 1.06f), clamp_u8(b * 1.05f), 255);
+    rlColor4ub(clamp_u8(ar * 1.06f), clamp_u8(ag * 1.06f), clamp_u8(ab * 1.05f), 255);
     rlNormal3f(0.0f, 1.0f, 0.0f);
     rlVertex3f(x0, y1, z1);
     rlVertex3f(x1, y1, z1);
@@ -66,7 +223,7 @@ static void draw_shaded_box_raw(
     rlVertex3f(x0, y1, z0);
 
     // Front (+Z): warm sun face
-    rlColor4ub(clamp_u8(r * 0.98f), clamp_u8(g * 0.98f), clamp_u8(b * 0.96f), 255);
+    rlColor4ub(clamp_u8(ar * 0.98f), clamp_u8(ag * 0.98f), clamp_u8(ab * 0.96f), 255);
     rlNormal3f(0.0f, 0.0f, 1.0f);
     rlVertex3f(x0, y0, z1);
     rlVertex3f(x1, y0, z1);
@@ -74,7 +231,7 @@ static void draw_shaded_box_raw(
     rlVertex3f(x0, y1, z1);
 
     // East (+X): medium light
-    rlColor4ub(clamp_u8(r * 0.88f), clamp_u8(g * 0.88f), clamp_u8(b * 0.90f), 255);
+    rlColor4ub(clamp_u8(ar * 0.88f), clamp_u8(ag * 0.88f), clamp_u8(ab * 0.90f), 255);
     rlNormal3f(1.0f, 0.0f, 0.0f);
     rlVertex3f(x1, y0, z1);
     rlVertex3f(x1, y0, z0);
@@ -82,7 +239,7 @@ static void draw_shaded_box_raw(
     rlVertex3f(x1, y1, z1);
 
     // West (-X): cool shadow side
-    rlColor4ub(clamp_u8(r * 0.76f), clamp_u8(g * 0.78f), clamp_u8(b * 0.82f), 255);
+    rlColor4ub(clamp_u8(ar * 0.76f), clamp_u8(ag * 0.78f), clamp_u8(ab * 0.82f), 255);
     rlNormal3f(-1.0f, 0.0f, 0.0f);
     rlVertex3f(x0, y0, z0);
     rlVertex3f(x0, y0, z1);
@@ -90,7 +247,7 @@ static void draw_shaded_box_raw(
     rlVertex3f(x0, y1, z0);
 
     // Back (-Z): deep shadow side
-    rlColor4ub(clamp_u8(r * 0.68f), clamp_u8(g * 0.70f), clamp_u8(b * 0.75f), 255);
+    rlColor4ub(clamp_u8(ar * 0.68f), clamp_u8(ag * 0.70f), clamp_u8(ab * 0.75f), 255);
     rlNormal3f(0.0f, 0.0f, -1.0f);
     rlVertex3f(x1, y0, z0);
     rlVertex3f(x0, y0, z0);
@@ -98,6 +255,16 @@ static void draw_shaded_box_raw(
     rlVertex3f(x1, y1, z0);
 
     rlEnd();
+}
+
+static void draw_lit_box_raw(
+    float cx, float cy, float cz,
+    float sx, float sy, float sz,
+    uint8_t r, uint8_t g, uint8_t b
+) {
+    uint8_t ar, ag, ab;
+    apply_fog_only(cx, cz, r, g, b, &ar, &ag, &ab);
+    DrawCube((Vector3){ cx, cy, cz }, sx, sy, sz, make_color(ar, ag, ab, 255));
 }
 
 void rl_init_window(int32_t width, int32_t height, const uint8_t *title_ptr, size_t title_len) {
@@ -314,12 +481,14 @@ static void draw_ribbon_strip(
     float off_a, float off_b, float dy_a, float dy_b,
     uint8_t r, uint8_t g, uint8_t b
 ) {
+    uint8_t ar, ag, ab;
+    apply_atmo_color((x1 + x2) * 0.5f, (y1 + y2) * 0.5f, (z1 + z2) * 0.5f, r, g, b, &ar, &ag, &ab);
     draw_quad_xz(
         x1 + rx1 * off_a, y1 + dy_a, z1 + rz1 * off_a,
         x1 + rx1 * off_b, y1 + dy_b, z1 + rz1 * off_b,
         x2 + rx2 * off_b, y2 + dy_b, z2 + rz2 * off_b,
         x2 + rx2 * off_a, y2 + dy_a, z2 + rz2 * off_a,
-        r, g, b, 255
+        ar, ag, ab, 255
     );
 }
 
@@ -460,13 +629,15 @@ void rl_draw_apartment_detailed(
         for (int f = 0; f < floors; f++) {
             float wy = y + gf_h + 1.55f + (float)f * 3.1f;
             if (wy + 0.8f > y + h) break;
-            bool warm_lit = ((seed + f * 7) % 5) == 0;
-            uint8_t wr = warm_lit ? 225 : 44;
-            uint8_t wg = warm_lit ? 196 : 56;
-            uint8_t wb = warm_lit ? 128 : 72;
-            // Window strip wraps facade cleanly without z-fighting
-            draw_shaded_box_raw(x, wy, z, w + 0.14f, 1.05f, d * 0.74f, wr, wg, wb);
-            draw_shaded_box_raw(x, wy, z, w * 0.74f, 1.05f, d + 0.14f, wr, wg, wb);
+            int lit_mod = (g_night_factor > 0.35f) ? 2 : 5;
+            bool warm_lit = ((seed + f * 7) % lit_mod) == 0;
+            if (warm_lit) {
+                draw_lit_box_raw(x, wy, z, w + 0.14f, 1.05f, d * 0.74f, 236, 198, 118);
+                draw_lit_box_raw(x, wy, z, w * 0.74f, 1.05f, d + 0.14f, 236, 198, 118);
+            } else {
+                draw_shaded_box_raw(x, wy, z, w + 0.14f, 1.05f, d * 0.74f, 44, 56, 72);
+                draw_shaded_box_raw(x, wy, z, w * 0.74f, 1.05f, d + 0.14f, 44, 56, 72);
+            }
             // Subtle concrete balcony / floor ledge
             draw_shaded_box_raw(x, wy - 0.75f, z, w + 0.36f, 0.20f, d + 0.36f, clamp_u8(r * 0.86f), clamp_u8(g * 0.86f), clamp_u8(b * 0.86f));
         }
@@ -550,14 +721,23 @@ void rl_draw_bus_shelter(float x, float y, float z, float yaw_deg, bool is_major
 }
 
 void rl_draw_street_lamp(float x, float y, float z, float yaw_deg, bool lit) {
+    bool is_lit = lit || (g_night_factor > 0.28f);
     rlPushMatrix();
     rlTranslatef(x, y, z);
     rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
 
-    DrawCylinder((Vector3){ 0.0f, 0.0f, 0.0f }, 0.09f, 0.14f, 6.8f, 8, make_color(128, 134, 142, 255));
-    DrawCylinderEx((Vector3){ 0.0f, 6.7f, 0.0f }, (Vector3){ 0.0f, 7.1f, 1.6f }, 0.06f, 0.05f, 6, make_color(128, 134, 142, 255));
-    Color lamp_col = lit ? make_color(255, 232, 168, 255) : make_color(205, 210, 216, 255);
+    uint8_t pr, pg, pb;
+    apply_atmo_color(x, y, z, 128, 134, 142, &pr, &pg, &pb);
+    DrawCylinder((Vector3){ 0.0f, 0.0f, 0.0f }, 0.09f, 0.14f, 6.8f, 8, make_color(pr, pg, pb, 255));
+    DrawCylinderEx((Vector3){ 0.0f, 6.7f, 0.0f }, (Vector3){ 0.0f, 7.1f, 1.6f }, 0.06f, 0.05f, 6, make_color(pr, pg, pb, 255));
+    Color lamp_col = is_lit ? make_color(255, 228, 152, 255) : make_color(pr, pg, pb, 255);
     DrawCube((Vector3){ 0.0f, 7.06f, 1.65f }, 0.36f, 0.12f, 0.55f, lamp_col);
+
+    // Warm street light pool onto pavement at dusk / night
+    if (is_lit && g_night_factor > 0.20f) {
+        uint8_t pa = clamp_u8(g_night_factor * 58.0f);
+        DrawCylinder((Vector3){ 0.0f, 0.03f, 2.2f }, 3.4f, 3.4f, 0.01f, 12, make_color(255, 206, 118, pa));
+    }
 
     rlPopMatrix();
 }

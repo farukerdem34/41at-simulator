@@ -1,0 +1,98 @@
+namespace at_sim
+
+@derive(Copy)
+pub struct AtmoState {
+    pub sun_factor: f64
+    pub night_factor: f64
+    pub sun_elev: f64
+    pub sun_azim: f64
+    pub warmth: f64
+    pub zenith_r: u8
+    pub zenith_g: u8
+    pub zenith_b: u8
+    pub horizon_r: u8
+    pub horizon_g: u8
+    pub horizon_b: u8
+    pub fog_r: u8
+    pub fog_g: u8
+    pub fog_b: u8
+}
+
+fn lerp_u8(a: f64, b: f64, t: f64) -> u8 {
+    let v = std.f64.clamp(a + (b - a) * std.f64.clamp(t, 0.0, 1.0), 0.0, 255.0)
+    std.f64.round(v).to_u8()
+}
+
+pub fn compute_atmosphere(time_hours: f64, is_wet: bool) -> AtmoState {
+    let h = time_hours % 24.0
+    // Sun elevation peaks at 13:00, crosses horizon around 06:30 and 19:00
+    let day_rad = ((h - 6.5) / 12.5) * std.f64.PI
+    let sun_elev = std.f64.sin(day_rad)
+    let sun_azim = ((h - 6.0) / 12.0) * std.f64.PI
+
+    // Night factor: 0 in day (elev > 0.2), 1 at night (elev < -0.18)
+    let night_factor = std.f64.clamp((-sun_elev + 0.14) / 0.34, 0.0, 1.0)
+    let golden = std.f64.clamp(1.0 - std.f64.abs(sun_elev - 0.28) / 0.36, 0.0, 1.0) * (1.0 - night_factor * 0.65)
+    let sun_factor = std.f64.clamp(0.24 + (1.0 - night_factor) * 0.76, 0.22, 1.0)
+
+    // Base clear sky palette interpolated across day / golden hour / night
+    let zr = 58.0 + golden * 26.0 - night_factor * 46.0
+    let zg = 122.0 - golden * 18.0 - night_factor * 106.0
+    let zb = 208.0 - golden * 44.0 - night_factor * 176.0
+
+    let hr = 164.0 + golden * 76.0 - night_factor * 138.0
+    let hg = 202.0 - golden * 34.0 - night_factor * 170.0
+    let hb = 236.0 - golden * 96.0 - night_factor * 188.0
+
+    let fr = 168.0 + golden * 56.0 - night_factor * 144.0
+    let fg = 198.0 - golden * 32.0 - night_factor * 168.0
+    let fb = 226.0 - golden * 82.0 - night_factor * 182.0
+
+    // Wet / overcast blend
+    let wet_t: f64 = if is_wet { 0.58 } else { 0.0 }
+    let w_zr = 74.0 * (1.0 - night_factor * 0.75)
+    let w_zg = 86.0 * (1.0 - night_factor * 0.75)
+    let w_zb = 102.0 * (1.0 - night_factor * 0.72)
+    let w_hr = 108.0 * (1.0 - night_factor * 0.78)
+    let w_hg = 118.0 * (1.0 - night_factor * 0.78)
+    let w_hb = 132.0 * (1.0 - night_factor * 0.74)
+
+    AtmoState {
+        sun_factor: sun_factor * (if is_wet { 0.78 } else { 1.0 }),
+        night_factor: night_factor,
+        sun_elev: sun_elev,
+        sun_azim: sun_azim,
+        warmth: golden * (if is_wet { 0.2 } else { 1.0 }),
+        zenith_r: lerp_u8(zr, w_zr, wet_t),
+        zenith_g: lerp_u8(zg, w_zg, wet_t),
+        zenith_b: lerp_u8(zb, w_zb, wet_t),
+        horizon_r: lerp_u8(hr, w_hr, wet_t),
+        horizon_g: lerp_u8(hg, w_hg, wet_t),
+        horizon_b: lerp_u8(hb, w_hb, wet_t),
+        fog_r: lerp_u8(fr, w_hr, wet_t),
+        fog_g: lerp_u8(fg, w_hg, wet_t),
+        fog_b: lerp_u8(fb, w_hb, wet_t),
+    }
+}
+
+// Cycles: Morning (08:30) -> Noon (13:00) -> Istanbul Golden Hour (17:12) -> Night (21:30)
+pub fn next_time_preset(cur_hours: f64) -> f64 {
+    if cur_hours < 10.5 {
+        13.0
+    } else if cur_hours < 15.5 {
+        17.2
+    } else if cur_hours < 19.5 {
+        21.5
+    } else {
+        8.5
+    }
+}
+
+pub fn format_clock_hm(time_hours: f64) -> str {
+    let total_min = std.f64.round((time_hours % 24.0) * 60.0).to_i64()
+    let hh = (total_min / 60) % 24
+    let mm = total_min % 60
+    let h_pad = if hh < 10 { "0" } else { "" }
+    let m_pad = if mm < 10 { "0" } else { "" }
+    "${h_pad}${hh}:${m_pad}${mm}"
+}

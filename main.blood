@@ -63,6 +63,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let rain_drops = init_rain_drops(180, bus.x, bus.y, bus.z)
         let trip = new_trip_state(world.stops, bus)
         let rain_override = false
+        let time_hours: f64 = 17.2
         let show_hud = true
         let show_help = false
 
@@ -97,6 +98,9 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 
             if Rl.is_key_pressed(KEY_R) {
                 rain_override = !rain_override
+            }
+            if Rl.is_key_pressed(KEY_T) {
+                time_hours = next_time_preset(time_hours)
             }
             if Rl.is_key_pressed(KEY_C) {
                 cam.first_person = !cam.first_person
@@ -137,6 +141,9 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             }
 
             let is_wet = is_weather_wet(world.weather, rain_override)
+            // Gentle real-time clock progression (1 game min = 3 real sec)
+            time_hours = (time_hours + clamped_dt / 180.0) % 24.0
+            let atmo = compute_atmosphere(time_hours, is_wet)
 
             let throttle_pedal: f64 = if Rl.is_key_down(KEY_W) || Rl.is_key_down(KEY_UP) {
                 1.0
@@ -219,8 +226,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
                 show_help: show_help,
             }
             Rl.begin_drawing()
-            render_world_scene(world, bus, cam, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, rain_drops, trip, is_wet, sim_time, bus_model)
-            render_hud(world, bus, trip, hud_opts, sim_time)
+            render_world_scene(world, bus, cam, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, rain_drops, trip, atmo, is_wet, sim_time, bus_model)
+            render_hud(world, bus, trip, hud_opts, time_hours, sim_time)
             Rl.end_drawing()
         }
 

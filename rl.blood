@@ -12,6 +12,7 @@ pub const KEY_N: i32 = 78
 pub const KEY_Q: i32 = 81
 pub const KEY_R: i32 = 82
 pub const KEY_S: i32 = 83
+pub const KEY_T: i32 = 84
 pub const KEY_V: i32 = 86
 pub const KEY_W: i32 = 87
 pub const KEY_X: i32 = 88
@@ -43,6 +44,9 @@ pub extern service Rl {
     fn begin_mode3d(px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, fovy: f32) = "rl_begin_mode3d"
     fn begin_mode3d_up(px: f32, py: f32, pz: f32, tx: f32, ty: f32, tz: f32, ux: f32, uy: f32, uz: f32, fovy: f32) = "rl_begin_mode3d_up"
     fn end_mode3d() = "rl_end_mode3d"
+    fn set_atmosphere(cam_x: f32, cam_y: f32, cam_z: f32, fog_r: u8, fog_g: u8, fog_b: u8, sun_factor: f32, night_factor: f32, warmth: f32, fog_dist: f32) = "rl_set_atmosphere"
+    fn draw_sky_dome(cx: f32, cy: f32, cz: f32, zr: u8, zg: u8, zb: u8, hr: u8, hg: u8, hb: u8, sun_elev: f32, sun_azim: f32, night_factor: f32) = "rl_draw_sky_dome"
+    fn draw_headlight_beams(cx: f32, cy: f32, cz: f32, yaw_deg: f32, pitch_deg: f32, intensity: f32) = "rl_draw_headlight_beams"
 
     fn draw_plane(x: f32, y: f32, z: f32, w: f32, l: f32, r: u8, g: u8, b: u8, a: u8) = "rl_draw_plane"
     fn draw_cube(x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32, r: u8, g: u8, b: u8, a: u8) = "rl_draw_cube"
