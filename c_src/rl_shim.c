@@ -16,6 +16,8 @@ static bool g_model_used[MAX_MODELS];
 
 static Sound g_sounds[MAX_SOUNDS];
 static bool g_sound_used[MAX_SOUNDS];
+static Music g_engine_music;
+static bool g_engine_loaded = false;
 static bool g_audio_ready = false;
 
 static void copy_cstr(const uint8_t *ptr, size_t len, char *out, size_t out_cap) {
@@ -835,6 +837,10 @@ void rl_init_audio(void) {
 
 void rl_close_audio(void) {
     if (g_audio_ready) {
+        if (g_engine_loaded) {
+            UnloadMusicStream(g_engine_music);
+            g_engine_loaded = false;
+        }
         for (int i = 0; i < MAX_SOUNDS; i++) {
             if (g_sound_used[i]) {
                 UnloadSound(g_sounds[i]);
@@ -844,6 +850,34 @@ void rl_close_audio(void) {
         CloseAudioDevice();
         g_audio_ready = false;
     }
+}
+
+bool rl_init_engine_sound(const uint8_t *path_ptr, size_t path_len) {
+    if (!g_audio_ready) return false;
+    char path[512];
+    copy_cstr(path_ptr, path_len, path, sizeof(path));
+    if (!FileExists(path)) return false;
+    if (g_engine_loaded) {
+        UnloadMusicStream(g_engine_music);
+        g_engine_loaded = false;
+    }
+    g_engine_music = LoadMusicStream(path);
+    if (g_engine_music.frameCount == 0) {
+        return false;
+    }
+    g_engine_music.looping = true;
+    SetMusicVolume(g_engine_music, 0.30f);
+    SetMusicPitch(g_engine_music, 0.85f);
+    PlayMusicStream(g_engine_music);
+    g_engine_loaded = true;
+    return true;
+}
+
+void rl_update_engine_sound(float pitch, float volume) {
+    if (!g_audio_ready || !g_engine_loaded) return;
+    SetMusicPitch(g_engine_music, pitch);
+    SetMusicVolume(g_engine_music, volume);
+    UpdateMusicStream(g_engine_music);
 }
 
 int32_t rl_load_sound(const uint8_t *path_ptr, size_t path_len) {

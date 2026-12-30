@@ -79,6 +79,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let korna_raw = load_first_sound(["assets/sfx/korna.wav"])
         let korna_h = if korna_raw >= 0 { korna_raw } else { Rl.gen_horn_sound() }
         let anons_h = load_first_sound(["assets/sfx/41at_hat_anonsu.wav"])
+        let _engine_ok = Rl.init_engine_sound(std.bytes.of_str("assets/sfx/motor.wav"))
         let audio = AudioHandles {
             akbil: akbil_h,
             kapi: kapi_h,
@@ -165,6 +166,12 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 
             step_bus_physics(mut bus, world.route, drive, clamped_dt)
             bus.doors_open = trip.boarding
+
+            // Modulate continuous diesel engine loop by RPM and throttle load
+            let rpm_norm = std.f64.clamp((bus.rpm - 650.0) / 1600.0, 0.0, 1.0)
+            let eng_pitch = 0.76 + rpm_norm * 1.08
+            let eng_vol = 0.26 + eff_throttle * 0.20 + rpm_norm * 0.16
+            Rl.update_engine_sound(eng_pitch.to_f32(), eng_vol.to_f32())
             let _hit = resolve_parked_car_collisions(mut bus, parked_cars)
             update_traffic(mut traffic_cars, world.route, world.total_length, bus, parked_cars, tlights, sim_time, horn_now, clamped_dt)
             let _thit = resolve_traffic_collisions(mut bus, mut traffic_cars)

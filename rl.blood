@@ -69,6 +69,8 @@ pub extern service Rl {
 
     fn init_audio() = "rl_init_audio"
     fn close_audio() = "rl_close_audio"
+    fn init_engine_sound(path: [u8]) -> bool = "rl_init_engine_sound"
+    fn update_engine_sound(pitch: f32, volume: f32) = "rl_update_engine_sound"
     fn load_sound(path: [u8]) -> i32 = "rl_load_sound"
     fn gen_horn_sound() -> i32 = "rl_gen_horn_sound"
     fn play_sound(handle: i32) = "rl_play_sound"
