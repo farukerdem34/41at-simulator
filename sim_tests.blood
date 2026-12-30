@@ -119,23 +119,27 @@ test "dynamic route elevation and pitch interpolation" {
     assert s.slope_pct > 9.9 && s.slope_pct < 10.1
 }
 
-test "parked car collision slows bus" {
-    let bus = make_bus_state(1.0, 100.0, 0.0, 0.0)
-    bus.speed = 15.0
-    let cars: Vec<ParkedCar> = [
-        ParkedCar {
-            x: 2.0,
-            y: 100.0,
-            z: 0.0,
-            yaw_deg: 0.0,
-            pitch_deg: 0.0,
-            color_idx: 0,
-        },
+test "parked car OBB SAT collision avoids side-lane false positives and resolves head-on" {
+    // Side lane car (2.9m lateral gap, no overlap since 1.28 + 0.92 = 2.20m)
+    let bus_side = make_bus_state(0.0, 100.0, 0.0, 0.0)
+    bus_side.speed = 15.0
+    let side_cars: Vec<ParkedCar> = [
+        ParkedCar { x: -2.9, y: 100.0, z: 0.0, yaw_deg: 0.0, pitch_deg: 0.0, color_idx: 0 },
     ]
-    let hit = resolve_parked_car_collisions(mut bus, cars)
+    let side_hit = resolve_parked_car_collisions(mut bus_side, side_cars)
+    assert !side_hit
+    assert bus_side.speed > 14.9
+
+    // Actual bumper overlap at z=6.2m (5.65 + 2.05 = 7.70m -> 1.50m overlap along Z)
+    let bus_front = make_bus_state(0.0, 100.0, 0.0, 0.0)
+    bus_front.speed = 12.0
+    let front_cars: Vec<ParkedCar> = [
+        ParkedCar { x: 0.2, y: 100.0, z: 6.2, yaw_deg: 0.0, pitch_deg: 0.0, color_idx: 0 },
+    ]
+    let hit = resolve_parked_car_collisions(mut bus_front, front_cars)
     assert hit
-    assert bus.speed < 7.0
-    assert bus.x < 0.0
+    assert bus_front.z < -1.0
+    assert bus_front.speed < 1.0
 }
 
 test "stop boarding timer and trip progression" {

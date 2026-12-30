@@ -456,25 +456,120 @@ pub fn generate_parked_cars(route: [RoutePoint], stops: [Stop]) -> Vec<ParkedCar
     cars
 }
 
+@derive(Copy)
+pub struct Obb2D {
+    pub cx: f64
+    pub cz: f64
+    pub fx: f64
+    pub fz: f64
+    pub half_w: f64
+    pub half_l: f64
+}
+
+@derive(Copy)
+pub struct CollisionHit {
+    pub hit: bool
+    pub nx: f64
+    pub nz: f64
+    pub depth: f64
+}
+
+pub fn make_obb(x: f64, z: f64, yaw_rad: f64, half_w: f64, half_l: f64) -> Obb2D {
+    Obb2D {
+        cx: x,
+        cz: z,
+        fx: std.f64.sin(yaw_rad),
+        fz: std.f64.cos(yaw_rad),
+        half_w: half_w,
+        half_l: half_l,
+    }
+}
+
+priv fn project_obb_radius(o: Obb2D, ax: f64, az: f64) -> f64 {
+    let rx = -o.fz
+    let rz = o.fx
+    o.half_w * std.f64.abs(rx * ax + rz * az) + o.half_l * std.f64.abs(o.fx * ax + o.fz * az)
+}
+
+pub fn test_obb_overlap(a: Obb2D, b: Obb2D) -> CollisionHit {
+    let dx = a.cx - b.cx
+    let dz = a.cz - b.cz
+
+    let axes_x = [-a.fz, a.fx, -b.fz, b.fx]
+    let axes_z = [a.fx, a.fz, b.fx, b.fz]
+
+    let min_ov: f64 = 1.0e9
+    let best_ax: f64 = 1.0
+    let best_az: f64 = 0.0
+
+    for i in 0..4 {
+        let ax = axes_x[i]
+        let az = axes_z[i]
+        let dist = std.f64.abs(dx * ax + dz * az)
+        let ra = project_obb_radius(a, ax, az)
+        let rb = project_obb_radius(b, ax, az)
+        let ov = (ra + rb) - dist
+        if ov <= 0.0 {
+            return CollisionHit { hit: false, nx: 0.0, nz: 0.0, depth: 0.0 }
+        }
+        if ov < min_ov {
+            min_ov = ov
+            best_ax = ax
+            best_az = az
+        }
+    }
+
+    // Orient normal from b toward a
+    if dx * best_ax + dz * best_az < 0.0 {
+        best_ax = -best_ax
+        best_az = -best_az
+    }
+    CollisionHit {
+        hit: true,
+        nx: best_ax,
+        nz: best_az,
+        depth: min_ov,
+    }
+}
+
 pub fn resolve_parked_car_collisions(mut bus: BusState, cars: [ParkedCar]) -> bool {
-    let hit = false
+    let hit_any = false
+    let bfx = std.f64.sin(bus.yaw)
+    let bfz = std.f64.cos(bus.yaw)
+
     for i in 0..cars.len() {
         let c = cars[i]
         let dx = bus.x - c.x
         let dz = bus.z - c.z
-        let d2 = dx * dx + dz * dz
-        if d2 < 3.4 * 3.4 {
-            let dist = std.f64.sqrt(d2)
-            let nx: f64 = if dist > 0.05 { dx / dist } else { 1.0 }
-            let nz: f64 = if dist > 0.05 { dz / dist } else { 0.0 }
-            let push = 3.45 - dist
-            bus.x += nx * push
-            bus.z += nz * push
-            bus.speed *= 0.40
-            hit = true
+        if dx * dx + dz * dz > 8.5 * 8.5 {
+            continue
+        }
+
+        let bus_obb = make_obb(bus.x, bus.z, bus.yaw, 1.28, 5.65)
+        let car_yaw = c.yaw_deg * std.f64.PI / 180.0
+        let car_obb = make_obb(c.x, c.z, car_yaw, 0.92, 2.05)
+        let col = test_obb_overlap(bus_obb, car_obb)
+        if col.hit {
+            bus.x += col.nx * (col.depth + 0.015)
+            bus.z += col.nz * (col.depth + 0.015)
+
+            let vx = bfx * bus.speed
+            let vz = bfz * bus.speed
+            let vn = vx * col.nx + vz * col.nz
+            if vn < 0.0 {
+                let tx = -col.nz
+                let tz = col.nx
+                let vt = vx * tx + vz * tz
+                let vx_new = vx - vn * 1.08 * col.nx - vt * 0.14 * tx
+                let vz_new = vz - vn * 1.08 * col.nz - vt * 0.14 * tz
+                bus.speed = vx_new * bfx + vz_new * bfz
+                bus.pitch_vel += vn * 0.18
+                bus.susp_vel -= std.f64.abs(vn) * 0.05
+            }
+            hit_any = true
         }
     }
-    hit
+    hit_any
 }
 
 pub fn is_weather_wet(w: Weather, rain_override: bool) -> bool {

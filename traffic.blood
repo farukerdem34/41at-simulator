@@ -260,26 +260,72 @@ pub fn update_traffic(
     }
 }
 
-pub fn resolve_traffic_collisions(mut bus: BusState, mut cars: Vec<TrafficCar>) -> bool {
-    let hit = false
+pub fn resolve_traffic_collisions(mut bus: BusState, mut cars: Vec<TrafficCar>, route: [RoutePoint]) -> bool {
+    let hit_any = false
+    let bfx = std.f64.sin(bus.yaw)
+    let bfz = std.f64.cos(bus.yaw)
+
     for i in 0..cars.len() {
         let c = cars[i]
         let dx = bus.x - c.x
         let dz = bus.z - c.z
-        let d2 = dx * dx + dz * dz
-        if d2 < 3.6 * 3.6 {
-            let dist = std.f64.sqrt(d2)
-            let nx: f64 = if dist > 0.05 { dx / dist } else { 1.0 }
-            let nz: f64 = if dist > 0.05 { dz / dist } else { 0.0 }
-            let push = 3.65 - dist
-            bus.x += nx * push
-            bus.z += nz * push
-            bus.speed *= 0.50
-            c.speed *= 0.25
+        if dx * dx + dz * dz > 9.0 * 9.0 {
+            continue
+        }
+
+        let half_w: f64 = if c.vehicle_type == 2 { 1.01 } else if c.vehicle_type == 3 { 0.99 } else { 0.92 }
+        let half_l: f64 = if c.vehicle_type == 2 { 2.68 } else if c.vehicle_type == 3 { 2.48 } else { 2.12 }
+
+        let bus_obb = make_obb(bus.x, bus.z, bus.yaw, 1.28, 5.65)
+        let car_yaw = c.yaw_deg * std.f64.PI / 180.0
+        let car_obb = make_obb(c.x, c.z, car_yaw, half_w, half_l)
+        let col = test_obb_overlap(bus_obb, car_obb)
+
+        if col.hit {
+            let total_sep = col.depth + 0.02
+            let bus_share: f64 = 0.16
+            let car_share: f64 = 0.84
+
+            bus.x += col.nx * total_sep * bus_share
+            bus.z += col.nz * total_sep * bus_share
+
+            let push_x = -col.nx * total_sep * car_share
+            let push_z = -col.nz * total_sep * car_share
+            c.x += push_x
+            c.z += push_z
+
+            // Update car's route_dist and lane_offset consistently so next AI frame won't snap it back
+            let pose = sample_route_at_dist(route, c.route_dist, c.seg_hint)
+            let dp_fwd = push_x * pose.fx + push_z * pose.fz
+            let dp_right = push_x * (-pose.fz) + push_z * pose.fx
+            c.route_dist += dp_fwd
+            c.lane_offset += dp_right
+
+            let cfx = std.f64.sin(car_yaw)
+            let cfz = std.f64.cos(car_yaw)
+            let bvx = bfx * bus.speed
+            let bvz = bfz * bus.speed
+            let cvx = cfx * c.speed
+            let cvz = cfz * c.speed
+
+            let v_rel_n = (bvx - cvx) * col.nx + (bvz - cvz) * col.nz
+            if v_rel_n < 0.0 {
+                let bus_dv = -v_rel_n * 0.20
+                let car_dv = v_rel_n * 0.85
+                let bvx_new = bvx + bus_dv * col.nx
+                let bvz_new = bvz + bus_dv * col.nz
+                bus.speed = (bvx_new * bfx + bvz_new * bfz) * 0.94
+
+                let cvx_new = cvx + car_dv * col.nx
+                let cvz_new = cvz + car_dv * col.nz
+                c.speed = std.f64.max(0.0, (cvx_new * cfx + cvz_new * cfz) * 0.65)
+                bus.pitch_vel += v_rel_n * 0.14
+                bus.susp_vel -= std.f64.abs(v_rel_n) * 0.04
+            }
             c.braking = true
             cars[i] = c
-            hit = true
+            hit_any = true
         }
     }
-    hit
+    hit_any
 }
