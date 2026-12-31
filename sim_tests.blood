@@ -372,3 +372,30 @@ test "heading-up GPS minimap projection places ahead points above center" {
     assert rx > 86
     assert ry == 634
 }
+
+test "2D instrument cluster HUD hides in first person and shows in third person" {
+    let fp_on = HudOptions {
+        is_wet: false,
+        handbrake: false,
+        show_hud: true,
+        show_help: false,
+        first_person: true,
+    }
+    let tp_on = HudOptions {
+        is_wet: false,
+        handbrake: false,
+        show_hud: true,
+        show_help: false,
+        first_person: false,
+    }
+    let tp_off = HudOptions {
+        is_wet: false,
+        handbrake: false,
+        show_hud: false,
+        show_help: false,
+        first_person: false,
+    }
+    assert !should_show_2d_cluster(fp_on)
+    assert should_show_2d_cluster(tp_on)
+    assert !should_show_2d_cluster(tp_off)
+}

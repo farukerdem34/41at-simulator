@@ -653,6 +653,11 @@ pub struct HudOptions {
     pub handbrake: bool
     pub show_hud: bool
     pub show_help: bool
+    pub first_person: bool
+}
+
+pub fn should_show_2d_cluster(opts: HudOptions) -> bool {
+    opts.show_hud && !opts.first_person
 }
 
 pub fn project_minimap_xy(wx: f64, wz: f64, bus: BusState) -> (i32, i32) {
@@ -771,46 +776,48 @@ pub fn render_hud(
     let eb: u8 = if opts.is_wet { 236 } else { 216 }
     Rl.draw_text(std.bytes.of_str(env_txt), 996, 23, 14, er, eg, eb, 245)
 
-    // Bottom-right: minimal automotive instrument cluster
-    Rl.draw_rect(1026, 610, 236, 92, 12, 14, 18, 185)
-    Rl.draw_rect(1026, 610, 236, 1, 68, 74, 84, 180)
+    // Bottom-right: minimal automotive instrument cluster (hidden in first-person where 3D cluster is visible)
+    if should_show_2d_cluster(opts) {
+        Rl.draw_rect(1026, 610, 236, 92, 12, 14, 18, 185)
+        Rl.draw_rect(1026, 610, 236, 1, 68, 74, 84, 180)
 
-    let kmh = std.f64.round(std.f64.abs(bus.speed) * 3.6).to_i64()
-    let kmh_txt = "${kmh}"
-    Rl.draw_text(std.bytes.of_str(kmh_txt), 1042, 622, 36, 242, 244, 247, 255)
-    Rl.draw_text(std.bytes.of_str("km/h"), 1112, 642, 13, 138, 144, 154, 255)
+        let kmh = std.f64.round(std.f64.abs(bus.speed) * 3.6).to_i64()
+        let kmh_txt = "${kmh}"
+        Rl.draw_text(std.bytes.of_str(kmh_txt), 1042, 622, 36, 242, 244, 247, 255)
+        Rl.draw_text(std.bytes.of_str("km/h"), 1112, 642, 13, 138, 144, 154, 255)
 
-    let g_txt = gear_label(bus.gear)
-    Rl.draw_text(std.bytes.of_str(g_txt), 1206, 626, 24, 226, 178, 52, 255)
-    if bus.harsh_g_timer > 0.05 {
-        Rl.draw_text(std.bytes.of_str("G"), 1184, 632, 15, 232, 142, 48, 245)
-    }
+        let g_txt = gear_label(bus.gear)
+        Rl.draw_text(std.bytes.of_str(g_txt), 1206, 626, 24, 226, 178, 52, 255)
+        if bus.harsh_g_timer > 0.05 {
+            Rl.draw_text(std.bytes.of_str("G"), 1184, 632, 15, 232, 142, 48, 245)
+        }
 
-    // Subtle 3px RPM bar
-    let rpm_frac = std.f64.clamp((bus.rpm - 650.0) / 1600.0, 0.0, 1.0)
-    let rpm_w = (rpm_frac * 204.0).to_i32()
-    Rl.draw_rect(1042, 666, 204, 3, 38, 42, 48, 220)
-    let rr: u8 = if bus.rpm > 1950.0 { 220 } else { 188 }
-    let rg: u8 = if bus.rpm > 1950.0 { 95 } else { 196 }
-    let rb: u8 = if bus.rpm > 1950.0 { 65 } else { 206 }
-    Rl.draw_rect(1042, 666, rpm_w, 3, rr, rg, rb, 240)
+        // Subtle 3px RPM bar
+        let rpm_frac = std.f64.clamp((bus.rpm - 650.0) / 1600.0, 0.0, 1.0)
+        let rpm_w = (rpm_frac * 204.0).to_i32()
+        Rl.draw_rect(1042, 666, 204, 3, 38, 42, 48, 220)
+        let rr: u8 = if bus.rpm > 1950.0 { 220 } else { 188 }
+        let rg: u8 = if bus.rpm > 1950.0 { 95 } else { 196 }
+        let rb: u8 = if bus.rpm > 1950.0 { 65 } else { 206 }
+        Rl.draw_rect(1042, 666, rpm_w, 3, rr, rg, rb, 240)
 
-    // Compact bottom status line: air pressure, passenger count, signals, brakes/doors
-    let air_s = fmt_fixed_1(bus.air_bar)
-    let status_txt = "${air_s} bar  |  ${bus.passengers_onboard} yolcu"
-    Rl.draw_text(std.bytes.of_str(status_txt), 1042, 678, 13, 158, 164, 174, 255)
+        // Compact bottom status line: air pressure, passenger count, signals, brakes/doors
+        let air_s = fmt_fixed_1(bus.air_bar)
+        let status_txt = "${air_s} bar  |  ${bus.passengers_onboard} yolcu"
+        Rl.draw_text(std.bytes.of_str(status_txt), 1042, 678, 13, 158, 164, 174, 255)
 
-    let blink = std.f64.sin(sim_time * 7.5) > 0.0
-    if bus.left_signal && blink {
-        Rl.draw_text(std.bytes.of_str("<"), 1184, 677, 15, 65, 225, 110, 255)
-    }
-    if bus.right_signal && blink {
-        Rl.draw_text(std.bytes.of_str(">"), 1200, 677, 15, 65, 225, 110, 255)
-    }
-    if bus.doors_open {
-        Rl.draw_text(std.bytes.of_str("KAPI"), 1216, 678, 12, 232, 165, 58, 255)
-    } else if opts.handbrake {
-        Rl.draw_text(std.bytes.of_str("(P)"), 1226, 678, 13, 228, 72, 62, 255)
+        let blink = std.f64.sin(sim_time * 7.5) > 0.0
+        if bus.left_signal && blink {
+            Rl.draw_text(std.bytes.of_str("<"), 1184, 677, 15, 65, 225, 110, 255)
+        }
+        if bus.right_signal && blink {
+            Rl.draw_text(std.bytes.of_str(">"), 1200, 677, 15, 65, 225, 110, 255)
+        }
+        if bus.doors_open {
+            Rl.draw_text(std.bytes.of_str("KAPI"), 1216, 678, 12, 232, 165, 58, 255)
+        } else if opts.handbrake {
+            Rl.draw_text(std.bytes.of_str("(P)"), 1226, 678, 13, 228, 72, 62, 255)
+        }
     }
 
     // Optional quiet key hint bar toggled via F2 (off by default)
