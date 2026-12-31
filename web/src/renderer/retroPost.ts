@@ -14,7 +14,7 @@ export class RetroPostPipeline {
       minFilter: THREE.NearestFilter,
       magFilter: THREE.NearestFilter,
       format: THREE.RGBAFormat,
-      type: THREE.UnsignedByteType,
+      type: THREE.HalfFloatType,
       depthBuffer: true,
       stencilBuffer: false,
     });
@@ -40,7 +40,13 @@ export class RetroPostPipeline {
         uniform vec2 uResolution;
         varying vec2 vUv;
 
-        // 4x4 Bayer ordered dithering threshold in [0, 1)
+        vec3 linearToSrgb(vec3 c) {
+          vec3 lo = c * 12.92;
+          vec3 hi = 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+          return mix(lo, hi, step(vec3(0.0031308), c));
+        }
+
+        // 4x4 Bayer ordered dithering threshold in [-0.5, 0.5)
         float bayer4x4(vec2 p) {
           int x = int(mod(p.x, 4.0));
           int y = int(mod(p.y, 4.0));
@@ -67,11 +73,12 @@ export class RetroPostPipeline {
 
         void main() {
           vec4 col = texture2D(tDiffuse, vUv);
+          vec3 srgb = linearToSrgb(clamp(col.rgb, 0.0, 1.0));
           vec2 pix = floor(vUv * uResolution);
           float dither = bayer4x4(pix);
           // 5/6/5-bit retro quantization (32 / 64 / 32 levels) with gentle Bayer dither
           vec3 levels = vec3(31.0, 63.0, 31.0);
-          vec3 q = clamp(floor(col.rgb * levels + 0.5 + dither * 0.72) / levels, 0.0, 1.0);
+          vec3 q = clamp(floor(srgb * levels + 0.5 + dither * 0.72) / levels, 0.0, 1.0);
           gl_FragColor = vec4(q, 1.0);
         }
       `,

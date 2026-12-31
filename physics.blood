@@ -777,7 +777,7 @@ pub fn update_trip_loop(
         trip.boarding_ready_to_close = false
         trip.stops_completed += 1
         trip.next_stop_idx += 1
-        ev.play_door = true
+        ev.play_door = false
         ev.just_closed_doors = true
         ev.completed_stop = true
         if trip.next_stop_idx >= stops.len() {
