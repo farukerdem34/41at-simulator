@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
 """
-Real-World 1:1 Data Pipeline for Istanbul 41AT (Ayazaga -> Davutpasa YTU).
+Real-World 1:1 Data Pipeline for Istanbul 41AT (Ayazaga <-> Davutpasa YTU).
 
 Reads local extracts:
-  - data/41at_route.geojson          (exact IETT 41AT relation/19870730 & stops)
+  - data/41at_route.geojson          (exact IETT 41AT relations 19870730 / 15531849 & stops)
   - data/raw/istanbul_41at.geojsonseq (OSM extract: buildings, roads, water, parks, props)
   - data/raw/istanbul_41at_cop30.asc  (Copernicus 30m DEM AAIGrid)
 
 Writes:
-  - data/route3d.dat
-  - data/stops3d.dat
-  - data/buildings3d.dat      (legacy centroid summary for backward compatibility)
-  - data/buildings_poly.dat   (1:1 OSM building footprints + ear-clipped roofs)
-  - data/roads3d.dat          (1:1 OSM road network + bridges/viaducts)
-  - data/terrain_grid.dat     (25m COP30 DEM terrain mesh)
-  - data/water_poly.dat       (triangulated Halic / streams / pools)
-  - data/parks_poly.dat       (triangulated parks, forests, cemeteries)
-  - data/osm_props.dat        (traffic signals, crosswalks, trees, historic city walls)
+  - data/route3d.dat                  (Ayazaga -> Davutpasa YTU)
+  - data/stops3d.dat                  (Ayazaga -> Davutpasa YTU stops)
+  - data/route3d_ytu_ayazaga.dat      (Davutpasa YTU -> Ayazaga)
+  - data/stops3d_ytu_ayazaga.dat      (Davutpasa YTU -> Ayazaga stops)
+  - data/buildings3d.dat              (legacy centroid summary for backward compatibility)
+  - data/buildings_poly.dat           (1:1 OSM building footprints + ear-clipped roofs)
+  - data/roads3d.dat                  (1:1 OSM road network + bridges/viaducts)
+  - data/terrain_grid.dat             (25m COP30 DEM terrain mesh)
+  - data/water_poly.dat               (triangulated Halic / streams / pools)
+  - data/parks_poly.dat               (triangulated parks, forests, cemeteries)
+  - data/osm_props.dat                (traffic signals, crosswalks, trees, historic city walls)
 """
 
 from __future__ import annotations
@@ -37,8 +39,8 @@ ROUTE_GEOJSON = DATA_DIR / "41at_route.geojson"
 OSM_GEOJSONSEQ = RAW_DIR / "istanbul_41at.geojsonseq"
 DEM_ASC = RAW_DIR / "istanbul_41at_cop30.asc"
 
-TARGET_REL_ID = 19870730
-TARGET_REL_KEY = f"relation/{TARGET_REL_ID}"
+FWD_REL_ID = 19870730
+REV_REL_ID = 15531849
 
 MAJOR_STOP_KEYWORDS = (
     "ayazağa",
@@ -154,26 +156,30 @@ class Projection:
 
 
 class RouteSpatialIndex:
-    """100m grid hash index over route segments for fast nearest-distance queries."""
+    """100m grid hash index over one or more route polylines for fast nearest-distance queries."""
 
-    def __init__(self, route_pts: List[Tuple[float, float, float, float, int]], cell: float = 100.0) -> None:
-        # route_pts: (x, y, z, cum_dist, is_bridge)
-        self.pts = route_pts
+    def __init__(self, routes: List[List[Tuple[float, float, float, float, int]]], cell: float = 100.0) -> None:
+        # Each segment: (ax, ay, az, ad, ab, bx, by, bz, bd, bb)
+        self.segs: List[Tuple[float, float, float, float, int, float, float, float, float, int]] = []
         self.cell = cell
         self.cells: Dict[Tuple[int, int], List[int]] = {}
-        for i in range(len(route_pts) - 1):
-            ax, _, az, _, _ = route_pts[i]
-            bx, _, bz, _, _ = route_pts[i + 1]
-            cx0 = int(math.floor(min(ax, bx) / cell))
-            cx1 = int(math.floor(max(ax, bx) / cell))
-            cz0 = int(math.floor(min(az, bz) / cell))
-            cz1 = int(math.floor(max(az, bz) / cell))
-            for cx in range(cx0, cx1 + 1):
-                for cz in range(cz0, cz1 + 1):
-                    self.cells.setdefault((cx, cz), []).append(i)
+        for route_pts in routes:
+            for i in range(len(route_pts) - 1):
+                ax, ay, az, ad, ab = route_pts[i]
+                bx, by, bz, bd, bb = route_pts[i + 1]
+                seg_id = len(self.segs)
+                self.segs.append((ax, ay, az, ad, ab, bx, by, bz, bd, bb))
+                cx0 = int(math.floor(min(ax, bx) / cell))
+                cx1 = int(math.floor(max(ax, bx) / cell))
+                cz0 = int(math.floor(min(az, bz) / cell))
+                cz1 = int(math.floor(max(az, bz) / cell))
+                for cx in range(cx0, cx1 + 1):
+                    for cz in range(cz0, cz1 + 1):
+                        self.cells.setdefault((cx, cz), []).append(seg_id)
 
-    def nearest(self, px: float, pz: float, max_radius: float) -> Optional[Tuple[float, float, float, float, float, int]]:
-        """Return (dist, qx, qy, qz, route_dist, is_bridge) or None if > max_radius."""
+    def _nearest_internal(
+        self, px: float, pz: float, max_radius: float
+    ) -> Optional[Tuple[float, float, float, float, float, int, float]]:
         steps = int(math.ceil(max_radius / self.cell))
         cx = int(math.floor(px / self.cell))
         cz = int(math.floor(pz / self.cell))
@@ -185,12 +191,11 @@ class RouteSpatialIndex:
                 seg_ids = self.cells.get((ix, iz))
                 if not seg_ids:
                     continue
-                for i in seg_ids:
-                    if i in seen:
+                for seg_id in seg_ids:
+                    if seg_id in seen:
                         continue
-                    seen.add(i)
-                    ax, ay, az, ad, ab = self.pts[i]
-                    bx, by, bz, bd, bb = self.pts[i + 1]
+                    seen.add(seg_id)
+                    ax, ay, az, ad, ab, bx, by, bz, bd, bb = self.segs[seg_id]
                     dx = bx - ax
                     dz = bz - az
                     len2 = dx * dx + dz * dz
@@ -203,8 +208,21 @@ class RouteSpatialIndex:
                         qy = ay + t * (by - ay)
                         rdist = ad + t * (bd - ad)
                         is_br = 1 if (ab or bb) else 0
-                        best_res = (math.sqrt(d2), qx, qy, qz, rdist, is_br)
+                        yaw = math.degrees(math.atan2(dx, dz))
+                        best_res = (math.sqrt(d2), qx, qy, qz, rdist, is_br, yaw)
         return best_res
+
+    def nearest(self, px: float, pz: float, max_radius: float) -> Optional[Tuple[float, float, float, float, float, int]]:
+        """Return (dist, qx, qy, qz, route_dist, is_bridge) or None if > max_radius."""
+        res = self._nearest_internal(px, pz, max_radius)
+        if res is None:
+            return None
+        return res[:6]
+
+    def nearest_yaw(self, px: float, pz: float, max_radius: float) -> float:
+        """Return tangent yaw in degrees of closest segment within max_radius."""
+        res = self._nearest_internal(px, pz, max_radius)
+        return res[6] if res is not None else 0.0
 
 
 def det_range(key: str, salt: str, lo: float, hi: float) -> float:
@@ -394,20 +412,22 @@ def build_route_and_stops(
     route_geojson: dict,
     dem: DemGrid,
     osm_bridge_segments: List[Tuple[float, float, float, float]],
-) -> Tuple[Projection, List[Tuple[float, float, float, float, int]], List[Tuple[float, float, float, int, float, str]]]:
+    proj: Projection,
+    rel_id: int,
+) -> Tuple[List[Tuple[float, float, float, float, int]], List[Tuple[float, float, float, int, float, str]]]:
+    rel_key = f"relation/{rel_id}"
     features = route_geojson.get("features", [])
     main_line = None
     for ft in features:
         geom = ft.get("geometry", {})
         props = ft.get("properties", {})
-        if geom.get("type") == "LineString" and props.get("@id") == TARGET_REL_KEY:
+        if geom.get("type") == "LineString" and props.get("@id") == rel_key:
             main_line = geom.get("coordinates", [])
             break
     if not main_line or len(main_line) < 2:
-        raise RuntimeError(f"Could not find LineString for {TARGET_REL_KEY}")
+        raise RuntimeError(f"Could not find LineString for {rel_key}")
 
     coords_2d = [(float(c[0]), float(c[1])) for c in main_line]
-    proj = Projection(coords_2d[0][0], coords_2d[0][1])
 
     # Subdivide long route segments (> 14m) and simplify >= 2.0m steps for smooth DEM slopes & fog
     simp: List[Tuple[float, float, float, float]] = []
@@ -519,10 +539,10 @@ def build_route_and_stops(
         cum_dists.append(cum_dists[-1] + math.hypot(dx, dz))
 
     route_pts = [(simp[idx][2], y_out[idx], simp[idx][3], cum_dists[idx], is_bridge[idx]) for idx in range(n)]
-    print(f"[route] {len(coords_2d)} raw -> {n} pts, len={cum_dists[-1]/1000.0:.2f} km, bridge_pts={sum(is_bridge)}, elev=[{min(y_out):.1f}, {max(y_out):.1f}]m")
+    print(f"[route {rel_id}] {len(coords_2d)} raw -> {n} pts, len={cum_dists[-1]/1000.0:.2f} km, bridge_pts={sum(is_bridge)}, elev=[{min(y_out):.1f}, {max(y_out):.1f}]m")
 
-    # Project stops onto new COP30 route
-    ridx = RouteSpatialIndex(route_pts)
+    # Project directional stops onto this route
+    ridx = RouteSpatialIndex([route_pts])
     raw_stops: List[Tuple[float, float, float, float, str]] = []
     for ft in features:
         geom = ft.get("geometry", {})
@@ -530,7 +550,7 @@ def build_route_and_stops(
             continue
         props = ft.get("properties", {})
         rels = [r.get("rel") for r in props.get("@relations", [])]
-        if TARGET_REL_ID not in rels:
+        if rel_id not in rels:
             continue
         hw = props.get("highway")
         pt = props.get("public_transport")
@@ -556,8 +576,8 @@ def build_route_and_stops(
         low = name.lower()
         is_major = 1 if (idx == 0 or idx == len(deduped) - 1 or any(kw in low for kw in MAJOR_STOP_KEYWORDS)) else 0
         stops_out.append((sx, sy, sz, is_major, rdist, name))
-    print(f"[stops] {len(stops_out)} stops ({sum(s[3] for s in stops_out)} major)")
-    return proj, route_pts, stops_out
+    print(f"[stops {rel_id}] {len(stops_out)} stops ({sum(s[3] for s in stops_out)} major)")
+    return route_pts, stops_out
 
 
 def collect_osm_bridge_segments(proj: Projection) -> List[Tuple[float, float, float, float]]:
@@ -601,18 +621,20 @@ def main() -> None:
     with open(ROUTE_GEOJSON, "r", encoding="utf-8") as f:
         route_geojson = json.load(f)
 
-    # First get origin projection
+    # First get origin projection anchored at FWD_REL_ID start
+    fwd_key = f"relation/{FWD_REL_ID}"
     origin_lon, origin_lat = 28.999, 41.116
     for ft in route_geojson.get("features", []):
         g = ft.get("geometry", {})
-        if g.get("type") == "LineString" and ft.get("properties", {}).get("@id") == TARGET_REL_KEY:
+        if g.get("type") == "LineString" and ft.get("properties", {}).get("@id") == fwd_key:
             origin_lon, origin_lat = float(g["coordinates"][0][0]), float(g["coordinates"][0][1])
             break
-    proj0 = Projection(origin_lon, origin_lat)
+    proj = Projection(origin_lon, origin_lat)
 
-    bridge_segs = collect_osm_bridge_segments(proj0)
-    proj, route_pts, stops = build_route_and_stops(route_geojson, dem, bridge_segs)
-    ridx = RouteSpatialIndex(route_pts)
+    bridge_segs = collect_osm_bridge_segments(proj)
+    route_fwd, stops_fwd = build_route_and_stops(route_geojson, dem, bridge_segs, proj, FWD_REL_ID)
+    route_rev, stops_rev = build_route_and_stops(route_geojson, dem, bridge_segs, proj, REV_REL_ID)
+    ridx = RouteSpatialIndex([route_fwd, route_rev])
 
     # Accumulators
     poly_buildings: List[Tuple[float, float, float, float, float, int, int, List[Tuple[float, float]], List[Tuple[int, int, int]]]] = []
@@ -876,23 +898,13 @@ def main() -> None:
                             y2 = dem.sample(*proj.to_lonlat(x2, z2))
                             walls.append((x1, y1, z1, x2, y2, z2, 11.5))
 
-    # Deduplicate traffic lights & crosswalks and orient along route
-    route_xz = [(p[0], p[2]) for p in route_pts]
-
-    def route_yaw_at(rdist: float) -> float:
-        for idx in range(len(route_pts) - 1):
-            if route_pts[idx + 1][3] >= rdist or idx == len(route_pts) - 2:
-                dx = route_pts[idx + 1][0] - route_pts[idx][0]
-                dz = route_pts[idx + 1][2] - route_pts[idx][2]
-                return math.degrees(math.atan2(dx, dz))
-        return 0.0
-
+    # Deduplicate traffic lights & crosswalks and orient along nearest route direction
     raw_tl.sort(key=lambda t: t[3])
     tlights: List[Tuple[float, float, float, float, float, float]] = []
     for px, py, pz, rdist, phase in raw_tl:
         if any(math.hypot(px - ex, pz - ez) < 42.0 for ex, _, ez, _, _, _ in tlights):
             continue
-        yaw = route_yaw_at(rdist)
+        yaw = ridx.nearest_yaw(px, pz, 30.0)
         tlights.append((px, py, pz, yaw, rdist, phase))
 
     raw_cw.sort(key=lambda c: c[3])
@@ -900,13 +912,13 @@ def main() -> None:
     for cx, cy, cz, rdist in raw_cw:
         if any(math.hypot(cx - ex, cz - ez) < 32.0 for ex, _, ez, _ in crosswalks):
             continue
-        crosswalks.append((cx, cy, cz, route_yaw_at(rdist)))
+        crosswalks.append((cx, cy, cz, ridx.nearest_yaw(cx, cz, 30.0)))
 
-    # 6. Build 25m DEM terrain grid around route (520m corridor)
+    # 6. Build 25m DEM terrain grid around both route directions (520m corridor)
     print("[pipeline] Generating 25m COP30 terrain mesh...")
     step = 25.0
-    xs_all = [p[0] for p in route_pts]
-    zs_all = [p[2] for p in route_pts]
+    xs_all = [p[0] for p in route_fwd] + [p[0] for p in route_rev]
+    zs_all = [p[2] for p in route_fwd] + [p[2] for p in route_rev]
     gx_min = math.floor((min(xs_all) - 520.0) / step) * step
     gx_max = math.ceil((max(xs_all) + 520.0) / step) * step
     gz_min = math.floor((min(zs_all) - 520.0) / step) * step
@@ -1008,12 +1020,22 @@ def main() -> None:
     print("[pipeline] Writing .dat files...")
     with open(DATA_DIR / "route3d.dat", "w", encoding="utf-8") as f:
         f.write("# x y z is_bridge\n")
-        for x, y, z, _, is_br in route_pts:
+        for x, y, z, _, is_br in route_fwd:
             f.write(f"{x:.2f} {y:.2f} {z:.2f} {is_br}\n")
 
     with open(DATA_DIR / "stops3d.dat", "w", encoding="utf-8") as f:
         f.write("# x|y|z|is_major|route_dist_m|name\n")
-        for sx, sy, sz, is_major, rdist, name in stops:
+        for sx, sy, sz, is_major, rdist, name in stops_fwd:
+            f.write(f"{sx:.2f}|{sy:.2f}|{sz:.2f}|{is_major}|{rdist:.2f}|{name}\n")
+
+    with open(DATA_DIR / "route3d_ytu_ayazaga.dat", "w", encoding="utf-8") as f:
+        f.write("# x y z is_bridge\n")
+        for x, y, z, _, is_br in route_rev:
+            f.write(f"{x:.2f} {y:.2f} {z:.2f} {is_br}\n")
+
+    with open(DATA_DIR / "stops3d_ytu_ayazaga.dat", "w", encoding="utf-8") as f:
+        f.write("# x|y|z|is_major|route_dist_m|name\n")
+        for sx, sy, sz, is_major, rdist, name in stops_rev:
             f.write(f"{sx:.2f}|{sy:.2f}|{sz:.2f}|{is_major}|{rdist:.2f}|{name}\n")
 
     with open(DATA_DIR / "buildings3d.dat", "w", encoding="utf-8") as f:
