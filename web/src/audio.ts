@@ -136,8 +136,11 @@ export class RetroAudioEngine {
     if (!buf) return;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
+    // Real card readers vary slightly per tap; keep the 8-bit character but avoid a metronome feel
+    const vary = key === 'akbil';
+    if (vary) src.playbackRate.value = 0.94 + Math.random() * 0.12;
     const g = this.ctx.createGain();
-    g.gain.value = gainVal;
+    g.gain.value = vary ? gainVal * (0.88 + Math.random() * 0.12) : gainVal;
     src.connect(g);
     g.connect(this.masterGain);
     src.start();
