@@ -174,7 +174,7 @@ Generated `data/*.dat` files:
   ```
 - **Studio override tests:**
   ```sh
-  python3 -m unittest scripts/test_studio_overrides.py
+  python3 scripts/test_studio_overrides.py
   ```
 
 ## Credits & Data Sources
