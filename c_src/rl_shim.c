@@ -1087,9 +1087,9 @@ static void draw_cluster_dial(
     const char *caption
 ) {
     const float deg2rad = 3.14159265f / 180.0f;
-    DrawCircle(cx, cy, (float)radius, make_color(20, 24, 31, 255));
-    DrawCircleLines(cx, cy, (float)radius, make_color(72, 80, 94, 255));
-    DrawCircleLines(cx, cy, (float)(radius - 2), make_color(38, 44, 54, 255));
+    DrawCircle(cx, cy, (float)radius, make_color(18, 22, 30, 255));
+    DrawCircleLines(cx, cy, (float)radius, make_color(84, 94, 112, 255));
+    DrawCircleLines(cx, cy, (float)(radius - 3), make_color(40, 46, 58, 255));
 
     for (int i = 0; i <= tick_count; i++) {
         float t = (float)i / (float)tick_count;
@@ -1098,41 +1098,41 @@ static void draw_cluster_dial(
         float sa = sinf(ang);
         bool major = (i % label_step) == 0;
         bool is_red = (red_from_tick >= 0 && i >= red_from_tick);
-        float r_outer = (float)(radius - 5);
-        float r_inner = major ? (float)(radius - 14) : (float)(radius - 10);
-        Color tc = is_red ? make_color(235, 76, 58, 255)
-                          : (major ? make_color(224, 230, 240, 255) : make_color(120, 130, 146, 255));
+        float r_outer = (float)(radius - 8);
+        float r_inner = major ? (float)(radius - 26) : (float)(radius - 17);
+        Color tc = is_red ? make_color(242, 82, 62, 255)
+                          : (major ? make_color(235, 240, 248, 255) : make_color(126, 138, 156, 255));
         DrawLineEx(
             (Vector2){ (float)cx + ca * r_inner, (float)cy + sa * r_inner },
             (Vector2){ (float)cx + ca * r_outer, (float)cy + sa * r_outer },
-            major ? 2.2f : 1.3f,
+            major ? 4.5f : 2.5f,
             tc
         );
         if (major && labels != NULL) {
             const char *lbl = labels[i / label_step];
-            int tw = MeasureText(lbl, 11);
-            float lr = (float)(radius - 24);
+            int tw = MeasureText(lbl, 26);
+            float lr = (float)(radius - 46);
             int lx = (int)((float)cx + ca * lr) - tw / 2;
-            int ly = (int)((float)cy + sa * lr) - 5;
-            DrawText(lbl, lx, ly, 11, is_red ? make_color(240, 96, 78, 255) : make_color(200, 208, 220, 255));
+            int ly = (int)((float)cy + sa * lr) - 13;
+            DrawText(lbl, lx, ly, 26, is_red ? make_color(248, 96, 78, 255) : make_color(235, 240, 248, 255));
         }
     }
 
-    int cw = MeasureText(caption, 11);
-    DrawText(caption, cx - cw / 2, cy + 32, 11, make_color(142, 152, 168, 255));
+    int cw = MeasureText(caption, 22);
+    DrawText(caption, cx - cw / 2, cy + 62, 22, make_color(154, 166, 184, 255));
 
     float clamped = fmaxf(0.0f, fminf(1.0f, frac));
     float needle_ang = (135.0f + clamped * 270.0f) * deg2rad;
     float nx = cosf(needle_ang);
     float ny = sinf(needle_ang);
     DrawLineEx(
-        (Vector2){ (float)cx - nx * 10.0f, (float)cy - ny * 10.0f },
-        (Vector2){ (float)cx + nx * (float)(radius - 10), (float)cy + ny * (float)(radius - 10) },
-        3.0f,
-        make_color(240, 82, 48, 255)
+        (Vector2){ (float)cx - nx * 20.0f, (float)cy - ny * 20.0f },
+        (Vector2){ (float)cx + nx * (float)(radius - 18), (float)cy + ny * (float)(radius - 18) },
+        6.0f,
+        make_color(246, 84, 48, 255)
     );
-    DrawCircle(cx, cy, 7.0f, make_color(44, 48, 56, 255));
-    DrawCircle(cx, cy, 4.0f, make_color(210, 215, 224, 255));
+    DrawCircle(cx, cy, 14.0f, make_color(44, 48, 56, 255));
+    DrawCircle(cx, cy, 8.0f, make_color(220, 226, 236, 255));
 }
 
 void rl_update_cockpit_cluster(
@@ -1141,33 +1141,34 @@ void rl_update_cockpit_cluster(
     bool harsh_g, bool headlights_on, double sim_time
 ) {
     if (!g_cluster_ready) {
-        g_cluster_rt = LoadRenderTexture(512, 224);
+        g_cluster_rt = LoadRenderTexture(1024, 448);
         SetTextureFilter(g_cluster_rt.texture, TEXTURE_FILTER_BILINEAR);
         g_cluster_ready = true;
     }
 
     BeginTextureMode(g_cluster_rt);
-    ClearBackground(make_color(14, 17, 22, 255));
-    DrawRectangleLines(2, 2, 508, 220, make_color(52, 58, 68, 255));
+    ClearBackground(make_color(12, 16, 22, 255));
+    DrawRectangleLines(4, 4, 1016, 440, make_color(56, 64, 78, 255));
+    DrawRectangleLines(7, 7, 1010, 434, make_color(30, 35, 44, 255));
 
     static const char *const spd_labels[] = { "0", "20", "40", "60", "80", "100" };
     float spd_abs = fabsf(speed_kmh);
-    draw_cluster_dial(106, 118, 74, spd_abs / 100.0f, 10, -1, spd_labels, 2, "km/h");
+    draw_cluster_dial(206, 232, 156, spd_abs / 100.0f, 10, -1, spd_labels, 2, "km/h");
 
     static const char *const rpm_labels[] = { "0", "5", "10", "15", "20", "25" };
-    draw_cluster_dial(406, 118, 74, rpm / 2500.0f, 10, 8, rpm_labels, 2, "x100");
+    draw_cluster_dial(818, 232, 156, rpm / 2500.0f, 10, 8, rpm_labels, 2, "x100");
 
     // Center digital info display
-    DrawRectangle(194, 44, 124, 140, make_color(20, 24, 32, 255));
-    DrawRectangleLines(194, 44, 124, 140, make_color(64, 72, 86, 255));
+    DrawRectangle(384, 66, 256, 308, make_color(18, 22, 30, 255));
+    DrawRectangleLines(384, 66, 256, 308, make_color(68, 78, 94, 255));
 
     char buf[32];
     int spd_int = (int)roundf(spd_abs);
     snprintf(buf, sizeof(buf), "%d", spd_int);
-    int sw = MeasureText(buf, 42);
-    DrawText(buf, 256 - sw / 2, 50, 42, make_color(244, 246, 250, 255));
-    int uw = MeasureText("km/h", 12);
-    DrawText("km/h", 256 - uw / 2, 91, 12, make_color(136, 144, 158, 255));
+    int sw = MeasureText(buf, 92);
+    DrawText(buf, 512 - sw / 2, 78, 92, make_color(248, 250, 255, 255));
+    int uw = MeasureText("km/h", 22);
+    DrawText("km/h", 512 - uw / 2, 168, 22, make_color(146, 156, 174, 255));
 
     const char *g_str = "D";
     if (gear < 0) g_str = "R";
@@ -1178,52 +1179,91 @@ void rl_update_cockpit_cluster(
     else if (gear == 4) g_str = "D4";
     else if (gear == 5) g_str = "D5";
     else if (gear == 6) g_str = "D6";
-    int gw = MeasureText(g_str, 28);
-    DrawText(g_str, 256 - gw / 2, 108, 28, make_color(236, 184, 52, 255));
+    int gw = MeasureText(g_str, 58);
+    DrawText(g_str, 512 - gw / 2, 200, 58, make_color(245, 192, 54, 255));
 
     float air_frac = fmaxf(0.0f, fminf(1.0f, air_bar / 10.0f));
     bool low_air = air_bar < 6.0f;
-    DrawRectangle(206, 141, 100, 5, make_color(38, 44, 54, 255));
+    DrawRectangle(412, 272, 200, 11, make_color(38, 44, 56, 255));
     DrawRectangle(
-        206, 141, (int)(air_frac * 100.0f), 5,
-        low_air ? make_color(232, 72, 62, 255) : make_color(84, 198, 224, 255)
+        412, 272, (int)(air_frac * 200.0f), 11,
+        low_air ? make_color(236, 74, 62, 255) : make_color(84, 204, 232, 255)
     );
     snprintf(buf, sizeof(buf), "%.1f bar", air_bar);
-    int aw = MeasureText(buf, 14);
-    DrawText(buf, 256 - aw / 2, 149, 14, low_air ? make_color(238, 92, 82, 255) : make_color(178, 212, 226, 255));
+    int aw = MeasureText(buf, 28);
+    DrawText(buf, 512 - aw / 2, 292, 28, low_air ? make_color(242, 94, 82, 255) : make_color(188, 222, 236, 255));
 
     snprintf(buf, sizeof(buf), "%d yolcu", passengers);
-    int pw = MeasureText(buf, 13);
-    DrawText(buf, 256 - pw / 2, 166, 13, make_color(162, 170, 184, 255));
+    int pw = MeasureText(buf, 26);
+    DrawText(buf, 512 - pw / 2, 330, 26, make_color(178, 188, 204, 255));
 
     // Top status strip: signals, harsh G, headlights
     bool blink_on = sin(sim_time * 7.5) > 0.0;
     if (left_sig && blink_on) {
-        DrawText("<", 24, 10, 24, make_color(65, 232, 112, 255));
+        DrawText("<", 44, 12, 44, make_color(72, 238, 118, 255));
     }
     if (right_sig && blink_on) {
-        DrawText(">", 472, 10, 24, make_color(65, 232, 112, 255));
+        DrawText(">", 948, 12, 44, make_color(72, 238, 118, 255));
     }
     if (harsh_g) {
-        DrawRectangle(194, 12, 32, 20, make_color(228, 120, 38, 255));
-        DrawText("G", 205, 14, 16, make_color(255, 255, 255, 255));
+        DrawRectangle(384, 18, 68, 36, make_color(232, 124, 38, 255));
+        DrawText("G", 408, 23, 26, make_color(255, 255, 255, 255));
     }
     if (headlights_on) {
-        DrawRectangle(234, 12, 46, 20, make_color(34, 136, 124, 255));
-        DrawText("FAR", 243, 15, 14, make_color(236, 252, 248, 255));
+        DrawRectangle(468, 18, 96, 36, make_color(34, 146, 132, 255));
+        DrawText("FAR", 488, 23, 26, make_color(238, 254, 250, 255));
     }
 
     // Bottom status strip: door & parking brake pills
     if (doors_open) {
-        DrawRectangle(194, 192, 58, 20, make_color(226, 154, 42, 255));
-        DrawText("KAPI", 205, 195, 14, make_color(18, 20, 24, 255));
+        DrawRectangle(384, 386, 120, 38, make_color(232, 158, 42, 255));
+        DrawText("KAPI", 411, 392, 26, make_color(16, 18, 22, 255));
     }
     if (handbrake) {
-        DrawRectangle(262, 192, 56, 20, make_color(216, 56, 52, 255));
-        DrawText("(P)", 279, 195, 14, make_color(250, 250, 252, 255));
+        DrawRectangle(520, 386, 120, 38, make_color(220, 56, 52, 255));
+        DrawText("(P)", 558, 392, 26, make_color(250, 250, 252, 255));
     }
 
     EndTextureMode();
+}
+
+static void draw_torus_rim(float major_r, float minor_r, int major_segs, int minor_segs) {
+    const float two_pi = 2.0f * 3.14159265f;
+    rlBegin(RL_QUADS);
+    for (int i = 0; i < major_segs; i++) {
+        float a0 = (float)i * two_pi / (float)major_segs;
+        float a1 = (float)(i + 1) * two_pi / (float)major_segs;
+        float ca0 = cosf(a0), sa0 = sinf(a0);
+        float ca1 = cosf(a1), sa1 = sinf(a1);
+        bool is_top = (i == major_segs / 4 - 1 || i == major_segs / 4);
+        float br = is_top ? 242.0f : 38.0f;
+        float bg = is_top ? 194.0f : 41.0f;
+        float bb = is_top ? 32.0f : 48.0f;
+
+        for (int j = 0; j < minor_segs; j++) {
+            float b0 = (float)j * two_pi / (float)minor_segs;
+            float b1 = (float)(j + 1) * two_pi / (float)minor_segs;
+            float cb0 = cosf(b0), sb0 = sinf(b0);
+            float cb1 = cosf(b1), sb1 = sinf(b1);
+
+            float nx = ca0 * cb0;
+            float ny = sa0 * cb0;
+            float nz = sb0;
+            float shade = 0.68f + 0.26f * ny - 0.16f * nz;
+            if (shade < 0.45f) shade = 0.45f;
+            if (shade > 1.15f) shade = 1.15f;
+            rlColor4ub(clamp_u8(br * shade), clamp_u8(bg * shade), clamp_u8(bb * shade), 255);
+            rlNormal3f(nx, ny, nz);
+
+            float r0 = major_r + minor_r * cb0;
+            float r1 = major_r + minor_r * cb1;
+            rlVertex3f(r0 * ca0, r0 * sa0, minor_r * sb0);
+            rlVertex3f(r0 * ca1, r0 * sa1, minor_r * sb0);
+            rlVertex3f(r1 * ca1, r1 * sa1, minor_r * sb1);
+            rlVertex3f(r1 * ca0, r1 * sa0, minor_r * sb1);
+        }
+    }
+    rlEnd();
 }
 
 void rl_draw_cockpit(
@@ -1246,23 +1286,23 @@ void rl_draw_cockpit(
     rlRotatef(-pitch_deg, 1.0f, 0.0f, 0.0f);
     rlRotatef(-roll_deg, 0.0f, 0.0f, 1.0f);
 
-    // Lower front bulkhead & main dashboard deck (+X is left/driver side)
-    DrawCube((Vector3){ 0.0f, 1.18f, 5.46f }, 2.48f, 0.92f, 0.44f, make_color(32, 35, 40, 255));
-    DrawCube((Vector3){ 0.36f, 1.68f, 5.24f }, 1.68f, 0.16f, 0.56f, make_color(44, 48, 55, 255));
-    DrawCube((Vector3){ 0.36f, 1.76f, 4.98f }, 1.68f, 0.03f, 0.06f, make_color(56, 60, 68, 255));
+    // Lower front bulkhead & main dashboard deck pushed cleanly forward (+X is left/driver side)
+    DrawCube((Vector3){ 0.0f, 1.16f, 5.50f }, 2.48f, 0.96f, 0.36f, make_color(30, 33, 38, 255));
+    DrawCube((Vector3){ 0.36f, 1.66f, 5.38f }, 1.68f, 0.14f, 0.40f, make_color(42, 46, 54, 255));
+    DrawCube((Vector3){ 0.36f, 1.725f, 5.185f }, 1.68f, 0.022f, 0.025f, make_color(66, 72, 84, 255));
 
-    // Sculpted driver instrument binnacle hood & side cheeks
-    DrawCube((Vector3){ 0.76f, 1.985f, 5.25f }, 0.54f, 0.055f, 0.32f, make_color(28, 31, 36, 255));
-    DrawCube((Vector3){ 1.015f, 1.86f, 5.25f }, 0.035f, 0.22f, 0.30f, make_color(28, 31, 36, 255));
-    DrawCube((Vector3){ 0.505f, 1.86f, 5.25f }, 0.035f, 0.22f, 0.30f, make_color(28, 31, 36, 255));
-    DrawCube((Vector3){ 0.76f, 1.86f, 5.31f }, 0.50f, 0.22f, 0.06f, make_color(22, 24, 29, 255));
+    // Sleek, low-profile driver instrument binnacle hood & bezel (zero cluster obstruction)
+    DrawCube((Vector3){ 0.76f, 1.995f, 5.26f }, 0.52f, 0.024f, 0.16f, make_color(30, 34, 40, 255));
+    DrawCube((Vector3){ 1.015f, 1.875f, 5.26f }, 0.022f, 0.22f, 0.16f, make_color(30, 34, 40, 255));
+    DrawCube((Vector3){ 0.505f, 1.875f, 5.26f }, 0.022f, 0.22f, 0.16f, make_color(30, 34, 40, 255));
+    DrawCube((Vector3){ 0.76f, 1.875f, 5.30f }, 0.50f, 0.22f, 0.04f, make_color(20, 23, 28, 255));
 
     // Textured dynamic instrument cluster inside binnacle
     if (g_cluster_ready) {
-        const float hw = 0.225f;
-        const float hh = 0.0975f;
+        const float hw = 0.24f;
+        const float hh = 0.105f;
         rlPushMatrix();
-        rlTranslatef(0.76f, 1.86f, 5.26f);
+        rlTranslatef(0.76f, 1.875f, 5.22f);
         rlRotatef(14.0f, 1.0f, 0.0f, 0.0f);
         rlDisableBackfaceCulling();
         rlSetTexture(g_cluster_rt.texture.id);
@@ -1285,29 +1325,29 @@ void rl_draw_cockpit(
 
     // Center/right switch console (D-N-R gear buttons, door switch, lights/wipers)
     rlPushMatrix();
-    rlTranslatef(0.24f, 1.755f, 5.14f);
-    rlRotatef(18.0f, 1.0f, 0.0f, 0.0f);
-    DrawCube((Vector3){ 0.0f, 0.0f, 0.0f }, 0.48f, 0.07f, 0.24f, make_color(34, 38, 44, 255));
+    rlTranslatef(0.24f, 1.745f, 5.24f);
+    rlRotatef(20.0f, 1.0f, 0.0f, 0.0f);
+    DrawCube((Vector3){ 0.0f, 0.0f, 0.0f }, 0.46f, 0.055f, 0.20f, make_color(34, 38, 44, 255));
     // D, N, R push buttons
     Color d_col = (gear > 0) ? make_color(58, 205, 102, 255) : make_color(64, 68, 76, 255);
     Color n_col = (gear == 0) ? make_color(236, 178, 46, 255) : make_color(64, 68, 76, 255);
     Color r_col = (gear < 0) ? make_color(228, 66, 58, 255) : make_color(64, 68, 76, 255);
-    DrawCube((Vector3){ +0.16f, 0.040f, -0.02f }, 0.048f, 0.018f, 0.064f, d_col);
-    DrawCube((Vector3){ +0.095f, 0.040f, -0.02f }, 0.048f, 0.018f, 0.064f, n_col);
-    DrawCube((Vector3){ +0.030f, 0.040f, -0.02f }, 0.048f, 0.018f, 0.064f, r_col);
+    DrawCube((Vector3){ +0.16f, 0.032f, -0.02f }, 0.048f, 0.016f, 0.060f, d_col);
+    DrawCube((Vector3){ +0.095f, 0.032f, -0.02f }, 0.048f, 0.016f, 0.060f, n_col);
+    DrawCube((Vector3){ +0.030f, 0.032f, -0.02f }, 0.048f, 0.016f, 0.060f, r_col);
     // Door button & headlight / wiper rocker switches
     Color door_btn = doors_open ? make_color(238, 128, 44, 255) : make_color(68, 74, 84, 255);
     Color head_btn = headlights_on ? make_color(64, 202, 186, 255) : make_color(58, 64, 74, 255);
     Color wip_btn = is_wet ? make_color(94, 172, 232, 255) : make_color(58, 64, 74, 255);
-    DrawCube((Vector3){ -0.055f, 0.040f, -0.02f }, 0.054f, 0.020f, 0.068f, door_btn);
-    DrawCube((Vector3){ -0.130f, 0.040f, -0.02f }, 0.042f, 0.018f, 0.058f, head_btn);
-    DrawCube((Vector3){ -0.190f, 0.040f, -0.02f }, 0.042f, 0.018f, 0.058f, wip_btn);
+    DrawCube((Vector3){ -0.055f, 0.032f, -0.02f }, 0.054f, 0.018f, 0.064f, door_btn);
+    DrawCube((Vector3){ -0.130f, 0.032f, -0.02f }, 0.042f, 0.016f, 0.054f, head_btn);
+    DrawCube((Vector3){ -0.190f, 0.032f, -0.02f }, 0.042f, 0.016f, 0.054f, wip_btn);
     rlPopMatrix();
 
     // Left-side pneumatic handbrake lever
-    DrawCube((Vector3){ 1.12f, 1.65f, 4.92f }, 0.14f, 0.12f, 0.34f, make_color(34, 37, 42, 255));
+    DrawCube((Vector3){ 1.12f, 1.62f, 5.04f }, 0.14f, 0.12f, 0.32f, make_color(34, 37, 42, 255));
     rlPushMatrix();
-    rlTranslatef(1.12f, 1.71f, 4.92f);
+    rlTranslatef(1.12f, 1.68f, 5.04f);
     rlRotatef(handbrake ? -32.0f : 12.0f, 1.0f, 0.0f, 0.0f);
     DrawCylinderEx((Vector3){ 0.0f, 0.0f, 0.0f }, (Vector3){ 0.0f, 0.14f, 0.0f }, 0.014f, 0.014f, 8, make_color(28, 30, 35, 255));
     DrawCylinderEx((Vector3){ 0.0f, 0.13f, 0.0f }, (Vector3){ 0.0f, 0.175f, 0.0f }, 0.022f, 0.020f, 8,
@@ -1358,31 +1398,22 @@ void rl_draw_cockpit(
     DrawCube((Vector3){ -1.54f, 2.20f, 5.74f }, 0.10f, 0.42f, 0.20f, make_color(26, 28, 32, 255));
     DrawCube((Vector3){ -1.54f, 2.20f, 5.63f }, 0.08f, 0.36f, 0.02f, make_color(145, 165, 182, 255));
 
-    // Animated city-bus steering column & large tilted 3D steering wheel
+    // Animated steering column & smooth torus bus steering wheel (clear of dash)
     rlPushMatrix();
-    rlTranslatef(0.76f, 1.70f, 4.92f);
-    rlRotatef(52.0f, 1.0f, 0.0f, 0.0f);
-    DrawCylinderEx((Vector3){ 0.0f, 0.0f, 0.0f }, (Vector3){ 0.0f, 0.0f, 0.34f }, 0.044f, 0.056f, 10, make_color(30, 33, 38, 255));
+    rlTranslatef(0.76f, 1.69f, 4.93f);
+    rlRotatef(44.0f, 1.0f, 0.0f, 0.0f);
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, 0.02f }, (Vector3){ 0.0f, 0.0f, 0.34f }, 0.038f, 0.050f, 12, make_color(28, 31, 36, 255));
     rlRotatef(-steer_wheel_deg, 0.0f, 0.0f, 1.0f);
     // Center horn pad with IETT yellow trim ring
-    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.022f }, (Vector3){ 0.0f, 0.0f, 0.032f }, 0.086f, 0.088f, 14, make_color(36, 39, 45, 255));
-    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.025f }, (Vector3){ 0.0f, 0.0f, -0.018f }, 0.062f, 0.062f, 14, make_color(238, 190, 28, 255));
-    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.028f }, (Vector3){ 0.0f, 0.0f, -0.020f }, 0.052f, 0.052f, 14, make_color(26, 28, 34, 255));
-    // 3 sculpted spokes
-    DrawCube((Vector3){ -0.115f, 0.0f, 0.0f }, 0.20f, 0.034f, 0.024f, make_color(44, 48, 55, 255));
-    DrawCube((Vector3){ +0.115f, 0.0f, 0.0f }, 0.20f, 0.034f, 0.024f, make_color(44, 48, 55, 255));
-    DrawCube((Vector3){ 0.0f, -0.115f, 0.0f }, 0.038f, 0.20f, 0.024f, make_color(44, 48, 55, 255));
-    // Rim built from 28 segments with top-center yellow alignment stripe
-    const float rim_r = 0.225f;
-    for (int i = 0; i < 28; i++) {
-        float a0 = (float)i * (2.0f * 3.14159265f / 28.0f);
-        float a1 = (float)(i + 1) * (2.0f * 3.14159265f / 28.0f);
-        Vector3 p0 = { cosf(a0) * rim_r, sinf(a0) * rim_r, 0.0f };
-        Vector3 p1 = { cosf(a1) * rim_r, sinf(a1) * rim_r, 0.0f };
-        bool is_top_stripe = (i == 6 || i == 7);
-        Color rim_col = is_top_stripe ? make_color(240, 192, 34, 255) : make_color(26, 28, 33, 255);
-        DrawCylinderEx(p0, p1, 0.022f, 0.022f, 6, rim_col);
-    }
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.018f }, (Vector3){ 0.0f, 0.0f, 0.024f }, 0.068f, 0.070f, 16, make_color(34, 37, 43, 255));
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.021f }, (Vector3){ 0.0f, 0.0f, -0.015f }, 0.050f, 0.050f, 16, make_color(240, 192, 30, 255));
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.024f }, (Vector3){ 0.0f, 0.0f, -0.017f }, 0.042f, 0.042f, 16, make_color(24, 26, 32, 255));
+    // 3 sleek spokes sized to 0.180m rim
+    DrawCube((Vector3){ -0.095f, 0.0f, 0.0f }, 0.15f, 0.026f, 0.020f, make_color(44, 48, 55, 255));
+    DrawCube((Vector3){ +0.095f, 0.0f, 0.0f }, 0.15f, 0.026f, 0.020f, make_color(44, 48, 55, 255));
+    DrawCube((Vector3){ 0.0f, -0.095f, 0.0f }, 0.028f, 0.15f, 0.020f, make_color(44, 48, 55, 255));
+    // Smooth shaded 3D torus rim with top-center yellow stripe
+    draw_torus_rim(0.180f, 0.017f, 40, 10);
     rlPopMatrix();
 
     // Animated windshield wipers
