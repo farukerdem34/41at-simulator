@@ -390,28 +390,73 @@ pub fn parse_osm_props_text(content: str, route: [RoutePoint]) -> OsmPropSet fai
         }
         let tag = parts[0]
         if tag == "TL" && parts.len() >= 7 {
-            let rdist = std.num.parse_f64(parts[5])?
+            let px = std.num.parse_f64(parts[1])?
+            let py = std.num.parse_f64(parts[2])?
+            let pz = std.num.parse_f64(parts[3])?
+            let raw_yaw = std.num.parse_f64(parts[4])?
+            let raw_rdist = std.num.parse_f64(parts[5])?
             let ph = std.num.parse_f64(parts[6])?
             if route.len() >= 2 {
-                let pose = sample_route_at_dist(route, rdist, 0)
-                let rx = -pose.fz
-                let rz = pose.fx
-                let yaw_deg = std.f64.atan2(pose.fx, pose.fz) * 180.0 / std.f64.PI
-                tlights.push(TrafficLight {
-                    x: pose.x + rx * 7.8,
-                    y: pose.y,
-                    z: pose.z + rz * 7.8,
-                    yaw_deg: yaw_deg,
-                    route_dist: rdist,
-                    phase_offset: ph,
-                })
+                let n_segs = route.len() - 1
+                let best_seg: u64 = 0
+                let best_t: f64 = 0.0
+                let best_d2: f64 = 1.0e18
+                for s_i in 0..n_segs {
+                    let a = route[s_i]
+                    let b = route[s_i + 1]
+                    let dx = b.x - a.x
+                    let dz = b.z - a.z
+                    let len2 = dx * dx + dz * dz
+                    let t_raw = if len2 > 1.0e-6 {
+                        ((px - a.x) * dx + (pz - a.z) * dz) / len2
+                    } else {
+                        0.0
+                    }
+                    let t = std.f64.clamp(t_raw, 0.0, 1.0)
+                    let qx = a.x + t * dx
+                    let qz = a.z + t * dz
+                    let d2 = (px - qx) * (px - qx) + (pz - qz) * (pz - qz)
+                    if d2 < best_d2 {
+                        best_d2 = d2
+                        best_seg = s_i
+                        best_t = t
+                    }
+                }
+                if best_d2 <= 22.0 * 22.0 {
+                    let p0 = route[best_seg]
+                    let p1 = route[best_seg + 1]
+                    if !p0.is_bridge && !p1.is_bridge {
+                        let rdist = p0.cum_dist + best_t * (p1.cum_dist - p0.cum_dist)
+                        let dup = for j in 0..tlights.len() {
+                            if std.f64.abs(tlights[j].route_dist - rdist) < 35.0 {
+                                break true
+                            }
+                        } else {
+                            false
+                        }
+                        if !dup {
+                            let pose = sample_route_at_dist(route, rdist, best_seg)
+                            let rx = -pose.fz
+                            let rz = pose.fx
+                            let yaw_deg = std.f64.atan2(pose.fx, pose.fz) * 180.0 / std.f64.PI
+                            tlights.push(TrafficLight {
+                                x: pose.x + rx * 7.8,
+                                y: pose.y,
+                                z: pose.z + rz * 7.8,
+                                yaw_deg: yaw_deg,
+                                route_dist: rdist,
+                                phase_offset: ph,
+                            })
+                        }
+                    }
+                }
             } else {
                 tlights.push(TrafficLight {
-                    x: std.num.parse_f64(parts[1])?,
-                    y: std.num.parse_f64(parts[2])?,
-                    z: std.num.parse_f64(parts[3])?,
-                    yaw_deg: std.num.parse_f64(parts[4])?,
-                    route_dist: rdist,
+                    x: px,
+                    y: py,
+                    z: pz,
+                    yaw_deg: raw_yaw,
+                    route_dist: raw_rdist,
                     phase_offset: ph,
                 })
             }
@@ -451,9 +496,11 @@ pub fn parse_osm_props_text(content: str, route: [RoutePoint]) -> OsmPropSet fai
     }
 }
 
-pub fn load_world_data() -> WorldData needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
-    let route_txt = std.sys.Fs.read_text("data/route3d.dat")?
-    let stops_txt = std.sys.Fs.read_text("data/stops3d.dat")?
+pub fn load_world_data_for_direction(direction: i32) -> WorldData needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let route_path = if direction == 1 { "data/route3d_ytu_ayazaga.dat" } else { "data/route3d.dat" }
+    let stops_path = if direction == 1 { "data/stops3d_ytu_ayazaga.dat" } else { "data/stops3d.dat" }
+    let route_txt = std.sys.Fs.read_text(route_path)?
+    let stops_txt = std.sys.Fs.read_text(stops_path)?
     let buildings_txt = std.sys.Fs.read_text("data/buildings3d.dat")?
     let weather_txt = std.sys.Fs.read_text("data/weather.dat")?
 
@@ -520,4 +567,8 @@ pub fn load_world_data() -> WorldData needs { std.sys.Fs } fails { std.sys.IoErr
         osm_trees: props.trees,
         osm_walls: props.walls,
     }
+}
+
+pub fn load_world_data() -> WorldData needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    load_world_data_for_direction(0)?
 }

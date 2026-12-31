@@ -600,3 +600,57 @@ test "wasm bridge builder, step, and buffer exports" {
 
     sim_destroy(ah)
 }
+
+fn has_stop_named(stops: [Stop], target: str) -> bool {
+    for i in 0..stops.len() {
+        if stops[i].name == target {
+            return true
+        }
+    }
+    false
+}
+
+test "both 41at directions have distinct directional stops" {
+    provide { std.sys.Host } {
+        let fwd = load_world_data_for_direction(0)?
+        let rev = load_world_data_for_direction(1)?
+
+        assert fwd.stops.len() >= 50
+        assert fwd.stops[0].name == "Ayazağa"
+        assert fwd.stops[fwd.stops.len() - 1].name == "Yıldız Teknik Üniversitesi Davutpaşa Kampüsü"
+        assert has_stop_named(fwd.stops, "Maslak Kavşağı")
+        assert has_stop_named(fwd.stops, "Perpa 2")
+        assert has_stop_named(fwd.stops, "Edirnekapı Tramvay")
+        assert !has_stop_named(fwd.stops, "İTÜ Rektörlüğü")
+        assert !has_stop_named(fwd.stops, "Perpa 1")
+        assert !has_stop_named(fwd.stops, "Davutpaşa Metro")
+        assert !has_stop_named(fwd.stops, "Şehitlik")
+        assert fwd.osm_tlights.len() > 10
+        assert fwd.total_length > 25000.0
+
+        assert rev.stops.len() >= 50
+        assert rev.stops[0].name == "Yıldız Teknik Üniversitesi Davutpaşa Kampüsü"
+        assert rev.stops[rev.stops.len() - 1].name == "Ayazağa"
+        assert has_stop_named(rev.stops, "İTÜ Rektörlüğü")
+        assert has_stop_named(rev.stops, "Perpa 1")
+        assert has_stop_named(rev.stops, "Davutpaşa Metro")
+        assert has_stop_named(rev.stops, "Şehitlik")
+        assert !has_stop_named(rev.stops, "Maslak Kavşağı")
+        assert !has_stop_named(rev.stops, "Perpa 2")
+        assert !has_stop_named(rev.stops, "Edirnekapı Tramvay")
+        assert rev.osm_tlights.len() > 10
+        assert rev.total_length > 28000.0
+    }
+}
+
+test "osm traffic lights project onto active route and skip off-route signals" {
+    // Reversed route runs from z=100 down to z=0
+    let rev_route = parse_route_text("0.0 10.0 100.0 0\n0.0 10.0 0.0 0\n")?
+    // First TL is near z=25 (75m along reversed route); second TL is 100m off-route
+    let props = parse_osm_props_text(
+        "TL 4.0 10.0 25.0 0.0 12.0 3.0\nTL 100.0 10.0 50.0 0.0 50.0 7.0\n",
+        rev_route,
+    )?
+    assert props.tlights.len() == 1
+    assert props.tlights[0].route_dist > 74.5 && props.tlights[0].route_dist < 75.5
+}
