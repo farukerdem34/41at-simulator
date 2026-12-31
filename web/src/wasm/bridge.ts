@@ -145,6 +145,8 @@ export interface StaticWorldBuffers {
   weatherLabel: string;
 }
 
+export const TRAFFIC_STRIDE = 12;
+
 export const AUDIO_BIT = {
   HORN: 1 << 0,
   AKBIL: 1 << 1,
@@ -153,6 +155,7 @@ export const AUDIO_BIT = {
   BLINKER: 1 << 4,
   THUD: 1 << 5,
   ANONS_ONCE: 1 << 6,
+  NPC_HORN: 1 << 7,
 } as const;
 
 interface BloodWasmExports {

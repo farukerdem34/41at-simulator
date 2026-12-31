@@ -1,4 +1,4 @@
-import { type FrameState, ROUTE_DIRECTIONS, type StaticWorldBuffers } from './wasm/bridge.ts';
+import { type FrameState, ROUTE_DIRECTIONS, type StaticWorldBuffers, TRAFFIC_STRIDE } from './wasm/bridge.ts';
 
 const HUD_W = 1280;
 const HUD_H = 720;
@@ -252,7 +252,7 @@ export class RetroHudRenderer {
     }
 
     ctx.fillStyle = '#a5afbe';
-    for (let i = 0; i < traffic.length; i += 8) {
+    for (let i = 0; i < traffic.length; i += TRAFFIC_STRIDE) {
       const [tx, ty] = proj(traffic[i], traffic[i + 2]);
       if (inBox(tx, ty)) {
         ctx.fillRect(tx - 1, ty - 1, 3, 3);

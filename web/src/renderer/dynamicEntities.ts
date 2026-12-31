@@ -1,11 +1,15 @@
 import * as THREE from 'three';
-import type { FrameState, StaticWorldBuffers } from '../wasm/bridge.ts';
+import { type FrameState, type StaticWorldBuffers, TRAFFIC_STRIDE } from '../wasm/bridge.ts';
 
 interface VehicleMesh {
   group: THREE.Group;
   bodyMat: THREE.MeshBasicMaterial;
   headMat: THREE.MeshBasicMaterial;
   brakeMat: THREE.MeshBasicMaterial;
+  leftBlinkerMat: THREE.MeshBasicMaterial;
+  rightBlinkerMat: THREE.MeshBasicMaterial;
+  frontLeftWheel: THREE.Mesh;
+  frontRightWheel: THREE.Mesh;
   taxiTop: THREE.Mesh;
 }
 
@@ -132,7 +136,7 @@ export class DynamicEntitiesManager {
     this.rainLines.frustumCulled = false;
     this.rootGroup.add(this.rainLines);
 
-    this.createTrafficPool(18 + 30);
+    this.createTrafficPool(80);
     this.createPedPool(240);
   }
 
@@ -168,6 +172,8 @@ export class DynamicEntitiesManager {
       const bodyMat = new THREE.MeshBasicMaterial({ color: 0xebedf0 });
       const headMat = new THREE.MeshBasicMaterial({ color: 0xfff8cd });
       const brakeMat = new THREE.MeshBasicMaterial({ color: 0x871818 });
+      const leftBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x4a3110 });
+      const rightBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x4a3110 });
 
       const body = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.72, 4.2), bodyMat);
       body.position.y = 0.68;
@@ -177,16 +183,16 @@ export class DynamicEntitiesManager {
       cabin.position.set(0, 1.3, -0.22);
       group.add(cabin);
 
-      for (const [wx, wz] of [
-        [-0.86, 1.3],
-        [0.86, 1.3],
-        [-0.86, -1.3],
-        [0.86, -1.3],
-      ]) {
-        const w = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.62, 0.62), wheelMat);
-        w.position.set(wx, 0.31, wz);
-        group.add(w);
-      }
+      const wheelGeo = new THREE.BoxGeometry(0.24, 0.62, 0.62);
+      const frontLeftWheel = new THREE.Mesh(wheelGeo, wheelMat);
+      frontLeftWheel.position.set(0.86, 0.31, 1.3);
+      const frontRightWheel = new THREE.Mesh(wheelGeo, wheelMat);
+      frontRightWheel.position.set(-0.86, 0.31, 1.3);
+      const rearLeftWheel = new THREE.Mesh(wheelGeo, wheelMat);
+      rearLeftWheel.position.set(0.86, 0.31, -1.3);
+      const rearRightWheel = new THREE.Mesh(wheelGeo, wheelMat);
+      rearRightWheel.position.set(-0.86, 0.31, -1.3);
+      group.add(frontLeftWheel, frontRightWheel, rearLeftWheel, rearRightWheel);
 
       const taxiTop = new THREE.Mesh(
         new THREE.BoxGeometry(0.52, 0.16, 0.22),
@@ -195,17 +201,38 @@ export class DynamicEntitiesManager {
       taxiTop.position.set(0, 1.72, -0.15);
       group.add(taxiTop);
 
-      for (const lx of [-0.66, 0.66]) {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.05), headMat);
+      for (const lx of [-0.62, 0.62]) {
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.16, 0.05), headMat);
         hl.position.set(lx, 0.68, 2.12);
         group.add(hl);
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.18, 0.05), brakeMat);
+        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.05), brakeMat);
         tl.position.set(lx, 0.72, -2.12);
         group.add(tl);
       }
 
+      const blinkerGeo = new THREE.BoxGeometry(0.12, 0.14, 0.06);
+      const lbFront = new THREE.Mesh(blinkerGeo, leftBlinkerMat);
+      lbFront.position.set(0.86, 0.68, 2.11);
+      const lbRear = new THREE.Mesh(blinkerGeo, leftBlinkerMat);
+      lbRear.position.set(0.86, 0.72, -2.11);
+      const rbFront = new THREE.Mesh(blinkerGeo, rightBlinkerMat);
+      rbFront.position.set(-0.86, 0.68, 2.11);
+      const rbRear = new THREE.Mesh(blinkerGeo, rightBlinkerMat);
+      rbRear.position.set(-0.86, 0.72, -2.11);
+      group.add(lbFront, lbRear, rbFront, rbRear);
+
       this.rootGroup.add(group);
-      this.trafficPool.push({ group, bodyMat, headMat, brakeMat, taxiTop });
+      this.trafficPool.push({
+        group,
+        bodyMat,
+        headMat,
+        brakeMat,
+        leftBlinkerMat,
+        rightBlinkerMat,
+        frontLeftWheel,
+        frontRightWheel,
+        taxiTop,
+      });
     }
   }
 
@@ -308,18 +335,19 @@ export class DynamicEntitiesManager {
     }
 
     // 3. Dynamic Traffic Cars
-    const nTraffic = Math.floor(traffic.length / 8);
+    const nTraffic = Math.floor(traffic.length / TRAFFIC_STRIDE);
     if (nTraffic > this.trafficPool.length) {
       this.createTrafficPool(nTraffic - this.trafficPool.length);
     }
     const headlightsOn = state.isWet || state.headlightsOn || state.nightFactor > 0.25;
+    const blinkOn = Math.sin(state.simTime * 7.5) > 0;
     for (let i = 0; i < this.trafficPool.length; i++) {
       const vm = this.trafficPool[i];
       if (i >= nTraffic) {
         vm.group.visible = false;
         continue;
       }
-      const o = i * 8;
+      const o = i * TRAFFIC_STRIDE;
       const x = traffic[o];
       const y = traffic[o + 1];
       const z = traffic[o + 2];
@@ -334,7 +362,13 @@ export class DynamicEntitiesManager {
       const pitch = (traffic[o + 4] * Math.PI) / 180;
       const vtype = Math.round(traffic[o + 5]);
       const cidx = Math.round(traffic[o + 6]);
-      const braking = traffic[o + 7] > 0.5;
+      const lightBits = Math.round(traffic[o + 7]);
+      const steerRad = (traffic[o + 8] * Math.PI) / 180;
+
+      const braking = (lightBits & 1) !== 0;
+      const leftBlink = ((lightBits & 2) !== 0 || (lightBits & 8) !== 0) && blinkOn;
+      const rightBlink = ((lightBits & 4) !== 0 || (lightBits & 8) !== 0) && blinkOn;
+      const flashing = (lightBits & 16) !== 0;
 
       vm.group.position.set(x, y, z);
       vm.group.rotation.set(-pitch, yaw, 0);
@@ -361,8 +395,12 @@ export class DynamicEntitiesManager {
         vm.bodyMat.color.setHex(CAR_COLORS[Math.abs(cidx) % CAR_COLORS.length]);
         vm.taxiTop.visible = false;
       }
-      vm.headMat.color.setHex(headlightsOn ? 0xfff8cd : 0xc3c8cd);
+      vm.headMat.color.setHex(flashing ? 0xffffff : headlightsOn ? 0xfff8cd : 0xc3c8cd);
       vm.brakeMat.color.setHex(braking ? 0xff2020 : 0x871818);
+      vm.leftBlinkerMat.color.setHex(leftBlink ? 0xffa61a : 0x4a3110);
+      vm.rightBlinkerMat.color.setHex(rightBlink ? 0xffa61a : 0x4a3110);
+      vm.frontLeftWheel.rotation.y = steerRad;
+      vm.frontRightWheel.rotation.y = steerRad;
     }
 
     // 4. Pedestrians
