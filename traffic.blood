@@ -452,6 +452,7 @@ pub fn build_traffic_junctions(
 fn is_spawn_clear(
     px: f64,
     pz: f64,
+    lane: f64,
     bus: BusState,
     cars: [TrafficCar],
     skip_idx: u64,
@@ -473,7 +474,9 @@ fn is_spawn_clear(
         }
         let cdx = px - other.x
         let cdz = pz - other.z
-        if cdx * cdx + cdz * cdz < 16.0 * 16.0 {
+        let d2 = cdx * cdx + cdz * cdz
+        let min_d = if std.f64.abs(other.lane_offset - lane) < 1.8 { 15.0 } else { 5.8 }
+        if d2 < min_d * min_d {
             return false
         }
     }
@@ -482,7 +485,8 @@ fn is_spawn_clear(
         let pc = parked[p_i]
         let pdx = px - pc.x
         let pdz = pz - pc.z
-        if pdx * pdx + pdz * pdz < 11.0 * 11.0 {
+        let min_pd = if lane > 3.2 { 10.5 } else { 4.2 }
+        if pdx * pdx + pdz * pdz < min_pd * min_pd {
             return false
         }
     }
@@ -500,7 +504,7 @@ fn find_clear_route_dist(
     skip_idx: u64,
     parked: [ParkedCar],
 ) -> Option<f64> {
-    for k in 0..10 {
+    for k in 0..16 {
         let rd = start_rd + k.to_f64() * step_rd
         if rd < 12.0 || rd > total_len - 12.0 {
             continue
@@ -510,7 +514,7 @@ fn find_clear_route_dist(
         let rz = pose.fx
         let px = pose.x + rx * lane
         let pz = pose.z + rz * lane
-        if is_spawn_clear(px, pz, bus, cars, skip_idx, parked) {
+        if is_spawn_clear(px, pz, lane, bus, cars, skip_idx, parked) {
             return .Some(rd)
         }
     }
@@ -547,8 +551,8 @@ pub fn init_traffic(
 
     let count = TRAFFIC_POOL_SIZE
     let initial_active = target_traffic_count(time_hours)
-    let min_span = std.f64.max(12.0, bus.route_dist - 120.0)
-    let max_span = std.f64.min(total_len - 12.0, min_span + 380.0)
+    let min_span = std.f64.max(12.0, bus.route_dist - 150.0)
+    let max_span = std.f64.min(total_len - 12.0, min_span + 480.0)
     let span = std.f64.max(40.0, max_span - min_span)
 
     for i in 0..count {
@@ -577,10 +581,13 @@ pub fn init_traffic(
         }
 
         let cand = min_span + (i.to_f64() / count.to_f64()) * span
-        let found = find_clear_route_dist(route, total_len, cand, 19.0, lane, bus, cars, 999999, parked)
+        let found = find_clear_route_dist(route, total_len, cand, 16.0, lane, bus, cars, 999999, parked)
         let rd = match found {
             .Some(v) => v,
-            .None => continue,
+            .None => match find_clear_route_dist(route, total_len, cand, -16.0, lane, bus, cars, 999999, parked) {
+                .Some(v2) => v2,
+                .None => continue,
+            },
         }
 
         let base_spd = (9.8 + (i % 6).to_f64() * 1.25) * dp.v_scale
@@ -735,7 +742,7 @@ fn find_leader_in_lane(
         if other.direction != dir {
             continue
         }
-        if std.f64.abs(other.lane_offset - lane) > 1.75 {
+        if std.f64.abs(other.lane_offset - lane) > 2.10 && std.f64.abs(other.target_lane - lane) > 1.95 {
             continue
         }
         let raw_gap = (other.route_dist - rd) * dir_s
@@ -1294,9 +1301,9 @@ fn step_junction_car(
                     if k == car_idx || !cars[k].active || !is_main_corridor_mode(cars[k].ai_mode) {
                         continue
                     }
-                    if cars[k].direction > 0 && std.f64.abs(cars[k].lane_offset - 4.8) < 2.2 {
+                    if cars[k].direction > 0 && cars[k].lane_offset > 0.5 {
                         let d_j = cars[k].route_dist - j.route_dist
-                        if d_j > -22.0 && d_j < 14.0 {
+                        if d_j > -24.0 && d_j < 24.0 {
                             main_clear = false
                             break
                         }
@@ -1415,7 +1422,8 @@ fn step_junction_car(
 
 fn resolve_npc_npc_collisions(mut cars: Vec<TrafficCar>, route: [RoutePoint]) {
     let n = cars.len()
-    for i in 0..n {
+    for _pass in 0..2 {
+        for i in 0..n {
         if !cars[i].active {
             continue
         }
@@ -1483,6 +1491,7 @@ fn resolve_npc_npc_collisions(mut cars: Vec<TrafficCar>, route: [RoutePoint]) {
             }
         }
         cars[i] = a
+        }
     }
 }
 
@@ -1979,6 +1988,9 @@ pub fn resolve_traffic_collisions(mut bus: BusState, mut cars: Vec<TrafficCar>, 
             cars[i] = c
             hit_any = true
         }
+    }
+    if hit_any {
+        resolve_npc_npc_collisions(mut cars, route)
     }
     hit_any
 }
