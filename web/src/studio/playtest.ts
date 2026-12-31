@@ -111,13 +111,14 @@ export class PlaytestController {
       const traffic = this.bridge.readTraffic();
       const peds = this.bridge.readPedestrians();
       const rain = this.bridge.readRainDrops();
+      const tlightPhases = this.bridge.readTrafficLightPhases();
 
       this.worldMgr.update(state, this.scene);
       this.busRig.update(state);
-      this.dynMgr.update(this.scene, state, traffic, peds, rain);
+      this.dynMgr.update(this.scene, state, traffic, peds, rain, tlightPhases);
 
       this.post.render(this.studioScene.renderer, this.scene, this.camera);
-      this.hud.render(state, staticWorld, traffic);
+      this.hud.render(state, staticWorld, traffic, this.camera, this.input.isAiDebugEnabled());
 
       this.rafId = requestAnimationFrame(tick);
     };

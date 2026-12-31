@@ -734,8 +734,6 @@ test "wasm door sound plays on open only" {
     sim_destroy(ah)
 }
 
-<<<<<<< HEAD
-
 test "npc vehicle OBB dimensions match three.js mesh scales" {
     assert vehicle_half_w(0) > 0.91 && vehicle_half_w(0) < 0.94
     assert vehicle_half_l(0) > 2.08 && vehicle_half_l(0) < 2.12
