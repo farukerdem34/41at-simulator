@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>41AT Developer Map Studio</title>
+    <link rel="stylesheet" href="/src/studio/styles.css" />
+  </head>
+  <body>
+    <div id="studio-root">
+      <header id="studio-topbar"></header>
+      <div id="studio-workspace">
+        <aside id="studio-left"></aside>
+        <main id="studio-viewport">
+          <canvas id="studio-gl"></canvas>
+          <canvas id="playtest-hud" class="hidden"></canvas>
+          <div id="viewport-overlay"></div>
+          <div id="playtest-banner" class="hidden">
+            <span>PLAYTEST MODU — W/A/S/D Sürüş · F Kapı · V Kamera · Space El Freni</span>
+            <button id="exit-playtest-btn" type="button">[ESC] Studio'ya Dön</button>
+          </div>
+          <div id="loading-mask">
+            <div class="loading-box">
+              <div class="loading-title">41AT DEVELOPER MAP STUDIO</div>
+              <div id="loading-text" class="loading-text">Harita verileri yükleniyor...</div>
+            </div>
+          </div>
+        </main>
+        <aside id="studio-right"></aside>
+      </div>
+      <footer id="studio-statusbar"></footer>
+    </div>
+    <script type="module" src="/src/studio/main.ts"></script>
+  </body>
+</html>
