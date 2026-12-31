@@ -29,14 +29,14 @@ export class RetroAudioEngine {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
 
-      // Master stage: clean warm analog in modern mode, 6-bit lo-fi crusher in retro mode
+      // Master stage: warm 16-bit DAC filter by default, 6-bit lo-fi crusher in 8-bit retro mode
       this.crusher = this.ctx.createWaveShaper();
       this.crusher.curve = createBitcrusherCurve(6);
       this.crusher.oversample = 'none';
 
       this.warmthFilter = this.ctx.createBiquadFilter();
       this.warmthFilter.type = 'lowpass';
-      this.warmthFilter.frequency.value = this.retroMode ? 5400 : 14000;
+      this.warmthFilter.frequency.value = this.retroMode ? 5400 : 9200;
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.72;
@@ -85,7 +85,7 @@ export class RetroAudioEngine {
       this.crusher.connect(this.warmthFilter);
       this.warmthFilter.connect(this.ctx.destination);
     } else {
-      this.warmthFilter.frequency.value = 14000;
+      this.warmthFilter.frequency.value = 9200;
       this.masterGain.connect(this.warmthFilter);
       this.warmthFilter.connect(this.ctx.destination);
     }

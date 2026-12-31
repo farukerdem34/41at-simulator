@@ -4,7 +4,7 @@ import { RetroHudRenderer } from './hud.ts';
 import { InputController } from './input.ts';
 import { BusRigRenderer } from './renderer/cockpit.ts';
 import { DynamicEntitiesManager } from './renderer/dynamicEntities.ts';
-import { RETRO_HEIGHT, RETRO_WIDTH, RetroPostPipeline } from './renderer/retroPost.ts';
+import { RETRO_HEIGHT, RETRO_WIDTH, RETRO16_HEIGHT, RetroPostPipeline } from './renderer/retroPost.ts';
 import { WorldSceneManager } from './renderer/worldBuilder.ts';
 import {
   ROUTE_DIRECTIONS,
@@ -25,7 +25,7 @@ async function bootstrap(): Promise<void> {
 
   const renderer = new THREE.WebGLRenderer({
     canvas: glCanvas,
-    antialias: true,
+    antialias: false,
     powerPreference: 'high-performance',
   });
   renderer.shadowMap.enabled = true;
@@ -33,35 +33,28 @@ async function bootstrap(): Promise<void> {
   renderer.toneMapping = THREE.NoToneMapping;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(
-    72,
-    Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
-    0.15,
-    1600,
-  );
-  const initialDpr = Math.min(window.devicePixelRatio || 1, 2);
-  const post = new RetroPostPipeline(
-    Math.max(1, Math.floor(window.innerWidth * initialDpr)),
-    Math.max(1, Math.floor(window.innerHeight * initialDpr)),
-  );
+  const initialAspect = Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight);
+  const initW16 = Math.max(320, Math.min(960, Math.round(RETRO16_HEIGHT * initialAspect)));
+  const camera = new THREE.PerspectiveCamera(72, initW16 / RETRO16_HEIGHT, 0.15, 1600);
+  const post = new RetroPostPipeline(initW16, RETRO16_HEIGHT);
 
   let lastAppliedRetro: boolean | null = null;
   const syncViewport = (retro: boolean): void => {
-    glCanvas.classList.toggle('retro-pixelated', retro);
-    hudCanvas.classList.toggle('retro-pixelated', retro);
+    glCanvas.classList.add('retro-pixelated');
+    hudCanvas.classList.add('retro-pixelated');
     if (retro) {
       renderer.setPixelRatio(1);
       renderer.setSize(RETRO_WIDTH, RETRO_HEIGHT, false);
       camera.aspect = RETRO_WIDTH / RETRO_HEIGHT;
       camera.updateProjectionMatrix();
     } else {
-      const vw = Math.max(1, window.innerWidth);
-      const vh = Math.max(1, window.innerHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      renderer.setPixelRatio(dpr);
-      renderer.setSize(vw, vh, false);
-      post.resize(Math.floor(vw * dpr), Math.floor(vh * dpr));
-      camera.aspect = vw / vh;
+      const aspect = Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight);
+      const h16 = RETRO16_HEIGHT;
+      const w16 = Math.max(320, Math.min(960, Math.round(h16 * aspect)));
+      renderer.setPixelRatio(1);
+      renderer.setSize(w16, h16, false);
+      post.resize(w16, h16);
+      camera.aspect = w16 / h16;
       camera.updateProjectionMatrix();
     }
     lastAppliedRetro = retro;
