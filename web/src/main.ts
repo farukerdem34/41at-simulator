@@ -266,6 +266,7 @@ function applyCameraAndRender(
   busRig.update(state);
   dynMgr.update(scene, state, traffic, peds, rain, tlightPhases);
 
+  post.setAtmosphereParams(state.nightFactor, state.isWet ? 1 : 0, state.warmth);
   post.render(renderer, scene, camera);
   hud.render(state, staticWorld, traffic, camera, aiDebug);
 }

@@ -301,10 +301,10 @@ function clampU8(v: number): number {
 }
 
 interface DynamicPropHandles {
-  lampBulbsMat: THREE.MeshBasicMaterial;
+  lampBulbsMat: THREE.MeshStandardMaterial;
   lampPoolsMesh: THREE.Mesh | null;
-  nightWindowsMat: THREE.MeshBasicMaterial;
-  parkedHazardsMat: THREE.MeshBasicMaterial;
+  nightWindowsMat: THREE.MeshStandardMaterial;
+  parkedHazardsMat: THREE.MeshStandardMaterial;
   waterMesh: THREE.Mesh | null;
   ferryGroup: THREE.Group | null;
   ferrySpanZ: number;
@@ -489,6 +489,13 @@ export class WorldSceneManager {
     this.addMesh(buildGantriesGeometry(world.lmGantries), this.propMat, true, true);
 
     // Animated landmark extras (aviation beacons, flags, Halic ferry)
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0xff2a2a,
+      emissive: 0xff2a2a,
+      emissiveIntensity: 2.5,
+      roughness: 0.3,
+      fog: true,
+    });
     for (let i = 0; i < world.lmSkyscrapers.length; i += 7) {
       const x = world.lmSkyscrapers[i];
       const y = world.lmSkyscrapers[i + 1];
@@ -497,7 +504,7 @@ export class WorldSceneManager {
       const style = Math.round(world.lmSkyscrapers[i + 6]);
       const beacon = new THREE.Mesh(
         new THREE.SphereGeometry(0.85, 6, 4),
-        new THREE.MeshBasicMaterial({ color: 0xff2a2a, fog: true }),
+        beaconMat,
       );
       beacon.position.set(x, y + h + 12.2, z);
       this.group.add(beacon);
@@ -562,8 +569,11 @@ export class WorldSceneManager {
       ferryGroup = ferry;
     }
 
-    const nightWindowsMat = new THREE.MeshBasicMaterial({
+    const nightWindowsMat = new THREE.MeshStandardMaterial({
       color: 0xecc676,
+      emissive: 0xffcf78,
+      emissiveIntensity: 0,
+      roughness: 0.35,
       side: THREE.DoubleSide,
       fog: true,
     });
@@ -573,7 +583,13 @@ export class WorldSceneManager {
       this.group.add(m);
     }
 
-    const lampBulbsMat = new THREE.MeshBasicMaterial({ color: 0xffe498, fog: true });
+    const lampBulbsMat = new THREE.MeshStandardMaterial({
+      color: 0xffe498,
+      emissive: 0xffb85c,
+      emissiveIntensity: 0,
+      roughness: 0.3,
+      fog: true,
+    });
     const bulbsBuilt = lampBulbsGeo.toGeometry();
     if (bulbsBuilt) {
       this.group.add(new THREE.Mesh(bulbsBuilt, lampBulbsMat));
@@ -583,12 +599,25 @@ export class WorldSceneManager {
     const lampPoolsMesh = poolsBuilt
       ? new THREE.Mesh(
           poolsBuilt,
-          new THREE.MeshBasicMaterial({ color: 0xffce76, transparent: true, opacity: 0.22, fog: true, depthWrite: false }),
+          new THREE.MeshBasicMaterial({
+            color: 0xffb55a,
+            transparent: true,
+            opacity: 0.24,
+            blending: THREE.AdditiveBlending,
+            fog: true,
+            depthWrite: false,
+          }),
         )
       : null;
     if (lampPoolsMesh) this.group.add(lampPoolsMesh);
 
-    const parkedHazardsMat = new THREE.MeshBasicMaterial({ color: 0xff9600, fog: true });
+    const parkedHazardsMat = new THREE.MeshStandardMaterial({
+      color: 0xff9600,
+      emissive: 0xff9218,
+      emissiveIntensity: 0,
+      roughness: 0.3,
+      fog: true,
+    });
     const hazardsBuilt = parkedHazardsGeo.toGeometry();
     if (hazardsBuilt) {
       this.group.add(new THREE.Mesh(hazardsBuilt, parkedHazardsMat));
@@ -643,15 +672,16 @@ export class WorldSceneManager {
 
   update(state: FrameState, scene: THREE.Scene): void {
     const fogColor = new THREE.Color(state.fogR / 255, state.fogG / 255, state.fogB / 255);
+    if (state.warmth > 0.02) {
+      fogColor.lerp(new THREE.Color(0xf2b872), Math.min(0.24, state.warmth * 0.24));
+    }
+    if (state.isWet) {
+      fogColor.lerp(new THREE.Color(0x6e839a), 0.22);
+    }
     this.fog.color.copy(fogColor);
-    const fogDist = state.isWet ? 280.0 : 420.0;
+    const fogDist = state.isWet ? 265.0 : 420.0;
     this.fog.density = 1.0 / fogDist;
     scene.background = fogColor;
-
-    // Keep PBR tint multipliers for unlit accent props (water, valley, lamps)
-    const tintR = Math.min(1.0, state.sunFactor * (1.0 + state.warmth * 0.14));
-    const tintG = Math.min(1.0, state.sunFactor * (1.0 + state.warmth * 0.03));
-    const tintB = Math.min(1.0, state.sunFactor * (1.0 - state.warmth * 0.10));
 
     // Update road wetness response (dry matte asphalt vs. glossy rain reflections)
     if (state.isWet) {
@@ -738,28 +768,34 @@ export class WorldSceneManager {
       this.starsGroup.visible = false;
     }
 
-    // Night lit windows & street lamps
+    // Night lit windows & street lamps (HDR emissive intensities drive soft nostalgic bloom)
     const nightLit = state.nightFactor > 0.30;
-    this.dyn.nightWindowsMat.color.setRGB(
-      nightLit ? 0.93 : 0.19 * tintR,
-      nightLit ? 0.78 : 0.24 * tintG,
-      nightLit ? 0.46 : 0.30 * tintB,
-    );
+    if (nightLit) {
+      this.dyn.nightWindowsMat.color.setHex(0xffd98a);
+      this.dyn.nightWindowsMat.emissiveIntensity = 1.65;
+    } else {
+      this.dyn.nightWindowsMat.color.setRGB(0.19, 0.24, 0.30);
+      this.dyn.nightWindowsMat.emissiveIntensity = 0;
+    }
 
     const lampsLit = state.isWet || state.headlightsOn || state.nightFactor > 0.25;
-    this.dyn.lampBulbsMat.color.setRGB(
-      lampsLit ? 1.0 : 0.50 * tintR,
-      lampsLit ? 0.89 : 0.52 * tintG,
-      lampsLit ? 0.60 : 0.56 * tintB,
-    );
+    if (lampsLit) {
+      this.dyn.lampBulbsMat.color.setHex(0xffdf9a);
+      this.dyn.lampBulbsMat.emissiveIntensity = 2.25;
+    } else {
+      this.dyn.lampBulbsMat.color.setRGB(0.50, 0.52, 0.56);
+      this.dyn.lampBulbsMat.emissiveIntensity = 0;
+    }
     if (this.dyn.lampPoolsMesh) {
       this.dyn.lampPoolsMesh.visible = lampsLit && state.nightFactor > 0.20;
-      (this.dyn.lampPoolsMesh.material as THREE.MeshBasicMaterial).opacity = state.nightFactor * 0.23;
+      (this.dyn.lampPoolsMesh.material as THREE.MeshBasicMaterial).opacity =
+        state.nightFactor * (state.isWet ? 0.38 : 0.25);
     }
 
     // Hazard blinkers on parked cars
     const hazardOn = Math.sin(state.simTime * 6.5) > 0.0;
-    this.dyn.parkedHazardsMat.color.setRGB(hazardOn ? 1.0 : 0.43, hazardOn ? 0.59 : 0.25, 0);
+    this.dyn.parkedHazardsMat.color.setHex(hazardOn ? 0xff981a : 0x553308);
+    this.dyn.parkedHazardsMat.emissiveIntensity = hazardOn ? 2.0 : 0;
 
     // Water subtle shimmer
     if (this.dyn.waterMesh) {
@@ -833,12 +869,14 @@ function createSkyDomeGeometry(): THREE.BufferGeometry {
 function updateSkyDomeColors(geo: THREE.BufferGeometry, state: FrameState): void {
   const attr = geo.getAttribute('color') as THREE.BufferAttribute;
   const arr = attr.array as Float32Array;
-  const hr = state.horizonR / 255;
-  const hg = state.horizonG / 255;
-  const hb = state.horizonB / 255;
-  const zr = state.zenithR / 255;
-  const zg = state.zenithG / 255;
-  const zb = state.zenithB / 255;
+  const warm = Math.max(0, Math.min(1, state.warmth));
+  const night = Math.max(0, Math.min(1, state.nightFactor));
+  const hr = Math.min(1, state.horizonR / 255 + warm * 0.14);
+  const hg = Math.min(1, state.horizonG / 255 + warm * 0.05);
+  const hb = Math.max(0, state.horizonB / 255 - warm * 0.05);
+  const zr = Math.max(0, state.zenithR / 255 - night * 0.04);
+  const zg = Math.max(0, state.zenithG / 255 - night * 0.02);
+  const zb = Math.min(1, state.zenithB / 255 + night * 0.05);
   const mr = hr * 0.55 + zr * 0.45;
   const mg = hg * 0.55 + zg * 0.45;
   const mb = hb * 0.55 + zb * 0.45;

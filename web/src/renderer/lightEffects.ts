@@ -115,6 +115,8 @@ export class HeadlightRig {
   readonly group = new THREE.Group();
   private readonly mats: OpacityEntry[] = [];
   private readonly geos: THREE.BufferGeometry[] = [];
+  private readonly poolMat: THREE.MeshBasicMaterial;
+  private readonly baseColor: number;
 
   constructor(opts: HeadlightRigOptions = {}) {
     const spacing = opts.lampSpacing ?? 0.92;
@@ -126,11 +128,12 @@ export class HeadlightRig {
     const coneLength = opts.coneLength ?? 0;
     const coneRadius = opts.coneRadius ?? 2.2;
     const color = opts.color ?? 0xfff2c4;
+    this.baseColor = color;
 
     const poolGeo = new THREE.PlaneGeometry(poolWidth, poolLength);
     poolGeo.rotateX(-Math.PI / 2);
     this.geos.push(poolGeo);
-    const poolMat = new THREE.MeshBasicMaterial({
+    this.poolMat = new THREE.MeshBasicMaterial({
       map: createBeamPoolTexture(),
       color,
       transparent: true,
@@ -139,6 +142,7 @@ export class HeadlightRig {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    const poolMat = this.poolMat;
     this.mats.push({ mat: poolMat, base: 0.62, wetBoost: true });
     const poolXs = opts.singlePool ? [0] : [-spacing, spacing];
     for (const x of poolXs) {
@@ -196,8 +200,9 @@ export class HeadlightRig {
     const t = Math.max(0, Math.min(1, intensity));
     this.group.visible = t > 0.02;
     if (!this.group.visible) return;
+    this.poolMat.color.setHex(wet ? 0xffe9b5 : this.baseColor);
     for (const entry of this.mats) {
-      const boost = wet && entry.wetBoost ? 1.2 : 1.0;
+      const boost = wet && entry.wetBoost ? 1.45 : 1.0;
       entry.mat.opacity = Math.min(1, entry.base * t * boost);
     }
   }
