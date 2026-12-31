@@ -532,6 +532,24 @@ export class WorldSceneManager {
     }
   }
 
+  dispose(scene: THREE.Scene): void {
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
+    this.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        geos.add(obj.geometry);
+        if (Array.isArray(obj.material)) {
+          for (const m of obj.material) mats.add(m);
+        } else {
+          mats.add(obj.material);
+        }
+      }
+    });
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+    scene.remove(this.group);
+  }
+
   update(state: FrameState, scene: THREE.Scene): void {
     const fogColor = new THREE.Color(state.fogR / 255, state.fogG / 255, state.fogB / 255);
     this.fog.color.copy(fogColor);

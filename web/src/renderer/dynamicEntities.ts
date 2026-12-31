@@ -30,6 +30,7 @@ const COAT_COLORS = [0x2a4062, 0x913438, 0xbca27a, 0x3e5c40, 0x7a683e, 0x4c4e56]
 const CAR_COLORS = [0xebedf0, 0xb4bac4, 0x2c4876, 0x9e3232, 0x405446, 0x282b30];
 
 export class DynamicEntitiesManager {
+  private readonly rootGroup = new THREE.Group();
   private readonly trafficPool: VehicleMesh[] = [];
   private readonly pedPool: PedMesh[] = [];
   private readonly tlightList: TrafficLightMesh[] = [];
@@ -46,6 +47,7 @@ export class DynamicEntitiesManager {
   constructor(scene: THREE.Scene, world: StaticWorldBuffers) {
     this.stops = world.stops;
     this.route = world.route;
+    scene.add(this.rootGroup);
 
     // Traffic Lights
     const poleMat = new THREE.MeshBasicMaterial({ color: 0x3e4248 });
@@ -87,7 +89,7 @@ export class DynamicEntitiesManager {
       grnLens.position.set(2.6, 4.62, -0.17);
       g.add(redLens, yelLens, grnLens);
 
-      scene.add(g);
+      this.rootGroup.add(g);
       this.tlightList.push({ redMat, yelMat, grnMat, routeDist, phaseOffset });
     }
 
@@ -111,13 +113,13 @@ export class DynamicEntitiesManager {
     const b4 = new THREE.Mesh(new THREE.BoxGeometry(3.46, 0.03, 0.18), this.stopBayBorderMat);
     b4.position.z = -7.45;
     this.stopBayGroup.add(bayFill, b1, b2, b3, b4);
-    scene.add(this.stopBayGroup);
+    this.rootGroup.add(this.stopBayGroup);
 
     this.stopBeaconMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(0.05, 0.55, 1.1, 8),
       new THREE.MeshBasicMaterial({ color: 0x2ee066, transparent: true, opacity: 0.82 }),
     );
-    scene.add(this.stopBeaconMesh);
+    this.rootGroup.add(this.stopBeaconMesh);
 
     // 3D Rain Streaks (180 drops * 2 vertices * 3 floats)
     this.rainPositions = new Float32Array(180 * 6);
@@ -128,13 +130,34 @@ export class DynamicEntitiesManager {
       new THREE.LineBasicMaterial({ color: 0xc3dcf5, transparent: true, opacity: 0.72 }),
     );
     this.rainLines.frustumCulled = false;
-    scene.add(this.rainLines);
+    this.rootGroup.add(this.rainLines);
 
-    this.createTrafficPool(scene, 48);
-    this.createPedPool(scene, 240);
+    this.createTrafficPool(18 + 30);
+    this.createPedPool(240);
   }
 
-  private createTrafficPool(scene: THREE.Scene, count: number): void {
+  dispose(scene: THREE.Scene): void {
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
+    this.rootGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
+        geos.add(obj.geometry);
+        if (Array.isArray(obj.material)) {
+          for (const m of obj.material) mats.add(m);
+        } else {
+          mats.add(obj.material);
+        }
+      }
+    });
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+    scene.remove(this.rootGroup);
+    this.trafficPool.length = 0;
+    this.pedPool.length = 0;
+    this.tlightList.length = 0;
+  }
+
+  private createTrafficPool(count: number): void {
     const wheelMat = new THREE.MeshBasicMaterial({ color: 0x19191c });
     const glassMat = new THREE.MeshBasicMaterial({ color: 0x202630 });
     for (let i = 0; i < count; i++) {
@@ -181,12 +204,12 @@ export class DynamicEntitiesManager {
         group.add(tl);
       }
 
-      scene.add(group);
+      this.rootGroup.add(group);
       this.trafficPool.push({ group, bodyMat, headMat, brakeMat, taxiTop });
     }
   }
 
-  private createPedPool(scene: THREE.Scene, count: number): void {
+  private createPedPool(count: number): void {
     const pantsMat = new THREE.MeshBasicMaterial({ color: 0x262c38 });
     const skinMat = new THREE.MeshBasicMaterial({ color: 0xdab294 });
     const hairMat = new THREE.MeshBasicMaterial({ color: 0x2c221c });
@@ -233,13 +256,13 @@ export class DynamicEntitiesManager {
       rightArm.add(raMesh);
 
       group.add(leftLeg, rightLeg, leftArm, rightArm);
-      scene.add(group);
+      this.rootGroup.add(group);
       this.pedPool.push({ group, coatMat, leftLeg, rightLeg, leftArm, rightArm });
     }
   }
 
   update(
-    scene: THREE.Scene,
+    _scene: THREE.Scene,
     state: FrameState,
     traffic: Float32Array,
     peds: Float32Array,
@@ -286,7 +309,7 @@ export class DynamicEntitiesManager {
     // 3. Dynamic Traffic Cars
     const nTraffic = Math.floor(traffic.length / 8);
     if (nTraffic > this.trafficPool.length) {
-      this.createTrafficPool(scene, nTraffic - this.trafficPool.length);
+      this.createTrafficPool(nTraffic - this.trafficPool.length);
     }
     const headlightsOn = state.isWet || state.headlightsOn || state.nightFactor > 0.25;
     for (let i = 0; i < this.trafficPool.length; i++) {
@@ -344,7 +367,7 @@ export class DynamicEntitiesManager {
     // 4. Pedestrians
     const nPeds = Math.floor(peds.length / 7);
     if (nPeds > this.pedPool.length) {
-      this.createPedPool(scene, nPeds - this.pedPool.length);
+      this.createPedPool(nPeds - this.pedPool.length);
     }
     for (let i = 0; i < this.pedPool.length; i++) {
       const pm = this.pedPool[i];

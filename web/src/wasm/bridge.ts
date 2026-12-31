@@ -85,7 +85,41 @@ export interface FrameState {
   engVol: number;
 }
 
+export type RouteDirection = 'ayazaga-to-ytu' | 'ytu-to-ayazaga';
+
+export interface RouteDirectionInfo {
+  id: RouteDirection;
+  label: string;
+  shortLabel: string;
+  origin: string;
+  destination: string;
+  routeFile: string;
+  stopsFile: string;
+}
+
+export const ROUTE_DIRECTIONS: Record<RouteDirection, RouteDirectionInfo> = {
+  'ayazaga-to-ytu': {
+    id: 'ayazaga-to-ytu',
+    label: 'AYAZAĞA → DAVUTPAŞA YTÜ',
+    shortLabel: 'Ayazağa → Davutpaşa YTÜ',
+    origin: 'Ayazağa',
+    destination: 'Davutpaşa YTÜ',
+    routeFile: 'route3d.dat',
+    stopsFile: 'stops3d.dat',
+  },
+  'ytu-to-ayazaga': {
+    id: 'ytu-to-ayazaga',
+    label: 'DAVUTPAŞA YTÜ → AYAZAĞA',
+    shortLabel: 'Davutpaşa YTÜ → Ayazağa',
+    origin: 'Davutpaşa YTÜ',
+    destination: 'Ayazağa',
+    routeFile: 'route3d_ytu_ayazaga.dat',
+    stopsFile: 'stops3d_ytu_ayazaga.dat',
+  },
+};
+
 export interface StaticWorldBuffers {
+  direction: RouteDirection;
   route: Float32Array;
   stops: Float32Array;
   terrain: Float32Array;
@@ -146,9 +180,7 @@ interface BloodWasmExports {
   sim_copy_u8: (handle: bigint, section: number, outPtr: number, outLen: number) => number;
 }
 
-const DATA_FILES: Array<{ kind: number; file: string; label: string }> = [
-  { kind: 0, file: 'route3d.dat', label: '41AT güzergahı' },
-  { kind: 1, file: 'stops3d.dat', label: 'İETT durakları' },
+const SHARED_DATA_FILES: Array<{ kind: number; file: string; label: string }> = [
   { kind: 2, file: 'buildings3d.dat', label: 'Yedek binalar' },
   { kind: 3, file: 'weather.dat', label: 'Hava durumu' },
   { kind: 4, file: 'terrain_grid.dat', label: 'COP30 arazi gridi' },
@@ -161,7 +193,35 @@ const DATA_FILES: Array<{ kind: number; file: string; label: string }> = [
 
 const FRAME_OUT_LEN = 76;
 
+let cachedWasmModulePromise: Promise<WebAssembly.Module> | null = null;
+const cachedDataBytes = new Map<string, Uint8Array>();
+
+async function loadWasmModule(): Promise<WebAssembly.Module> {
+  if (!cachedWasmModulePromise) {
+    cachedWasmModulePromise = (async () => {
+      const wasmResp = await fetch('./at_sim.wasm');
+      if (!wasmResp.ok) {
+        throw new Error(`at_sim.wasm indirilemedi: HTTP ${wasmResp.status}`);
+      }
+      if (typeof WebAssembly.compileStreaming === 'function') {
+        try {
+          return await WebAssembly.compileStreaming(wasmResp.clone());
+        } catch {
+          // Fall back to ArrayBuffer compilation when MIME type is not application/wasm
+        }
+      }
+      const buf = await wasmResp.arrayBuffer();
+      return await WebAssembly.compile(buf);
+    })().catch((err) => {
+      cachedWasmModulePromise = null;
+      throw err;
+    });
+  }
+  return cachedWasmModulePromise;
+}
+
 export class WasmSimBridge {
+  readonly direction: RouteDirection;
   private readonly exports: BloodWasmExports;
   private readonly appHandle: bigint;
   private readonly framePtr: number;
@@ -169,35 +229,22 @@ export class WasmSimBridge {
   private dynScratchPtr = 0;
   private dynScratchBytes = 0;
 
-  private constructor(exports: BloodWasmExports, appHandle: bigint) {
+  private constructor(exports: BloodWasmExports, appHandle: bigint, direction: RouteDirection) {
     this.exports = exports;
     this.appHandle = appHandle;
+    this.direction = direction;
     this.frameByteLen = FRAME_OUT_LEN * 4;
     this.framePtr = this.alloc(this.frameByteLen, 16);
   }
 
-  static async create(onProgress?: (pct: number, msg: string) => void): Promise<WasmSimBridge> {
-    onProgress?.(0.05, 'WebAssembly modülü indiriliyor...');
-    const wasmResp = await fetch('./at_sim.wasm');
-    if (!wasmResp.ok) {
-      throw new Error(`at_sim.wasm indirilemedi: HTTP ${wasmResp.status}`);
-    }
-    let instance: WebAssembly.Instance;
-    const importObj: WebAssembly.Imports = {};
-    if (typeof WebAssembly.instantiateStreaming === 'function') {
-      try {
-        const res = await WebAssembly.instantiateStreaming(wasmResp.clone(), importObj);
-        instance = res.instance;
-      } catch {
-        const buf = await wasmResp.arrayBuffer();
-        const res = await WebAssembly.instantiate(buf, importObj);
-        instance = res.instance;
-      }
-    } else {
-      const buf = await wasmResp.arrayBuffer();
-      const res = await WebAssembly.instantiate(buf, importObj);
-      instance = res.instance;
-    }
+  static async create(
+    direction: RouteDirection = 'ayazaga-to-ytu',
+    onProgress?: (pct: number, msg: string) => void,
+  ): Promise<WasmSimBridge> {
+    const dirInfo = ROUTE_DIRECTIONS[direction];
+    onProgress?.(0.05, 'WebAssembly modülü hazırlanıyor...');
+    const wasmModule = await loadWasmModule();
+    const instance = await WebAssembly.instantiate(wasmModule, {});
 
     const exports = instance.exports as unknown as BloodWasmExports;
     exports.__wasm_call_ctors?.();
@@ -207,25 +254,35 @@ export class WasmSimBridge {
       throw new Error('sim_builder_new başarısız oldu');
     }
 
+    const dataFiles: Array<{ kind: number; file: string; label: string }> = [
+      { kind: 0, file: dirInfo.routeFile, label: `41AT güzergahı (${dirInfo.shortLabel})` },
+      { kind: 1, file: dirInfo.stopsFile, label: `İETT durakları (${dirInfo.shortLabel})` },
+      ...SHARED_DATA_FILES,
+    ];
+
     let completed = 0;
-    const total = DATA_FILES.length;
+    const total = dataFiles.length;
     onProgress?.(0.12, 'İstanbul harita verileri paralel indiriliyor...');
 
     const payloads = await Promise.all(
-      DATA_FILES.map(async (entry) => {
-        const resp = await fetch(`./data/${entry.file}`);
-        if (!resp.ok) {
-          throw new Error(`${entry.file} indirilemedi: HTTP ${resp.status}`);
+      dataFiles.map(async (entry) => {
+        let bytes = cachedDataBytes.get(entry.file);
+        if (!bytes) {
+          const resp = await fetch(`./data/${entry.file}`);
+          if (!resp.ok) {
+            throw new Error(`${entry.file} indirilemedi: HTTP ${resp.status}`);
+          }
+          bytes = new Uint8Array(await resp.arrayBuffer());
+          cachedDataBytes.set(entry.file, bytes);
         }
-        const bytes = new Uint8Array(await resp.arrayBuffer());
         completed++;
         const frac = 0.12 + (completed / total) * 0.48;
-        onProgress?.(frac, `İndirildi: ${entry.label} (${completed}/${total})`);
+        onProgress?.(frac, `Hazırlandı: ${entry.label} (${completed}/${total})`);
         return { entry, bytes };
       }),
     );
 
-    // Load route3d.dat first (kind 0) so osm_props.dat (kind 9) can project traffic lights onto route.
+    // Load route first (kind 0) so osm_props.dat (kind 9) projects traffic lights onto active direction.
     payloads.sort((a, b) => a.entry.kind - b.entry.kind);
 
     for (let i = 0; i < payloads.length; i++) {
@@ -249,7 +306,7 @@ export class WasmSimBridge {
     }
 
     onProgress?.(1.0, 'Hazır!');
-    return new WasmSimBridge(exports, appHandle);
+    return new WasmSimBridge(exports, appHandle, direction);
   }
 
   private alloc(byteLen: number, align = 16): number {
@@ -317,6 +374,7 @@ export class WasmSimBridge {
     const stopNames = stopsRaw.length > 0 ? stopsRaw.split('\n') : [];
     const weatherLabel = this.readSectionU8Text(1) || 'Az Bulutlu';
     return {
+      direction: this.direction,
       route: this.readSectionF32(0),
       stops: this.readSectionF32(1),
       terrain: this.readSectionF32(2),

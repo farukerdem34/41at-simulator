@@ -10,6 +10,8 @@ const publicDir = path.join(webDir, 'public');
 const datFiles = [
   'route3d.dat',
   'stops3d.dat',
+  'route3d_ytu_ayazaga.dat',
+  'stops3d_ytu_ayazaga.dat',
   'buildings3d.dat',
   'weather.dat',
   'terrain_grid.dat',

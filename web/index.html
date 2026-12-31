@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>41AT İstanbul — Ayazağa → Davutpaşa YTÜ (8-Bit WASM)</title>
+    <title>41AT İstanbul — Ayazağa ↔ Davutpaşa YTÜ (8-Bit WASM)</title>
     <style>
       * {
         box-sizing: border-box;
@@ -83,7 +83,37 @@
       .subtitle {
         font-size: 13px;
         color: #b4bccb;
-        margin-bottom: 18px;
+        margin-bottom: 14px;
+      }
+      .dir-selector {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      .dir-btn {
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 9px 10px;
+        background: #0e1118;
+        color: #9ba5b8;
+        border: 2px solid #353e50;
+        cursor: pointer;
+        text-align: center;
+      }
+      .dir-btn:hover:not(:disabled) {
+        border-color: #f5c61c;
+        color: #e4e9f2;
+      }
+      .dir-btn.active {
+        background: #232a3a;
+        color: #f5c61c;
+        border-color: #f5c61c;
+      }
+      .dir-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
       }
       .progress-wrap {
         width: 100%;
@@ -149,8 +179,12 @@
       <div id="start-overlay">
         <div class="retro-panel">
           <div class="retro-badge">İETT 41AT • 8-BIT WASM SÜRÜMÜ</div>
-          <h1>AYAZAĞA → DAVUTPAŞA YTÜ</h1>
+          <h1 id="route-title">AYAZAĞA → DAVUTPAŞA YTÜ</h1>
           <p class="subtitle">1:1 İstanbul COP30 Arazi + OSM Veri • Blood WebAssembly</p>
+          <div class="dir-selector" id="direction-selector">
+            <button type="button" class="dir-btn active" data-dir="ayazaga-to-ytu">[1] Ayazağa → Davutpaşa YTÜ</button>
+            <button type="button" class="dir-btn" data-dir="ytu-to-ayazaga">[2] Davutpaşa YTÜ → Ayazağa</button>
+          </div>
           <div class="progress-wrap">
             <div class="progress-bar" id="load-bar"></div>
           </div>

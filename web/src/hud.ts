@@ -1,4 +1,4 @@
-import type { FrameState, StaticWorldBuffers } from './wasm/bridge.ts';
+import { type FrameState, ROUTE_DIRECTIONS, type StaticWorldBuffers } from './wasm/bridge.ts';
 
 const HUD_W = 1280;
 const HUD_H = 720;
@@ -35,10 +35,11 @@ export class RetroHudRenderer {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
 
+    const dirInfo = ROUTE_DIRECTIONS[world.direction];
     const totalStops = world.stopNames.length;
     if (state.tripFinished || state.nextStopIdx >= totalStops) {
       ctx.fillStyle = '#e2e6eb';
-      ctx.fillText('41AT  |  Davutpaşa YTÜ  |  Sefer Tamamlandı', 28, 32);
+      ctx.fillText(`41AT  |  ${dirInfo.destination}  |  Sefer Tamamlandı`, 28, 32);
     } else {
       const stopName = world.stopNames[state.nextStopIdx] ?? 'Durak';
       if (state.boarding && state.boardingReadyToClose) {
@@ -176,16 +177,20 @@ export class RetroHudRenderer {
 
       ctx.fillStyle = '#ecc052';
       ctx.font = 'bold 20px monospace';
-      ctx.fillText('41AT SEFER ÖZETİ', 456, 240);
+      ctx.fillText('41AT SEFER ÖZETİ', 456, 236);
+
+      ctx.fillStyle = '#b4bccb';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillText(dirInfo.shortLabel, 456, 260);
 
       ctx.fillStyle = '#e0e4ea';
       ctx.font = 'bold 15px monospace';
-      ctx.fillText(`Duraklar: ${state.stopsCompleted} tamamlandı, ${state.stopsMissed} geçildi`, 456, 284);
-      ctx.fillText(`Yolcu: ${state.totalBoarded} bindi, ${state.totalAlighted} indi`, 456, 316);
+      ctx.fillText(`Duraklar: ${state.stopsCompleted} tamamlandı, ${state.stopsMissed} geçildi`, 456, 294);
+      ctx.fillText(`Yolcu: ${state.totalBoarded} bindi, ${state.totalAlighted} indi`, 456, 326);
       ctx.fillStyle = '#5ce486';
-      ctx.fillText(`Akbil Geliri: ${state.totalFareTl} TL`, 456, 348);
+      ctx.fillText(`Akbil Geliri: ${state.totalFareTl} TL`, 456, 358);
       ctx.fillStyle = '#ecc052';
-      ctx.fillText(`Konfor: ${Math.round(state.comfortScore)}%  |  Sefer Skoru: ${state.tripScore}`, 456, 380);
+      ctx.fillText(`Konfor: ${Math.round(state.comfortScore)}%  |  Sefer Skoru: ${state.tripScore}`, 456, 390);
     }
 
     // Optional key hint bar toggled via F2 or ?
