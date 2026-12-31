@@ -63,13 +63,13 @@ function bakeVertexColors(geo: THREE.BufferGeometry, colorHex: number | null): v
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
-interface Part {
+export interface Part {
   geo: THREE.BufferGeometry;
   colorHex: number | null;
   matrix?: THREE.Matrix4;
 }
 
-function mergeParts(parts: Part[]): THREE.BufferGeometry {
+export function mergeParts(parts: Part[]): THREE.BufferGeometry {
   const prepared = parts.map((part) => {
     const g = part.geo.index ? part.geo.toNonIndexed() : part.geo.clone();
     if (part.matrix) g.applyMatrix4(part.matrix);
@@ -96,7 +96,7 @@ function mergeRaw(parts: Array<{ geo: THREE.BufferGeometry; matrix?: THREE.Matri
   return merged;
 }
 
-function boxPart(
+export function boxPart(
   w: number,
   h: number,
   d: number,
@@ -111,7 +111,7 @@ function boxPart(
   return { geo: new THREE.BoxGeometry(w, h, d), colorHex, matrix: compose(x, y, z, rx, ry, rz) };
 }
 
-function slopedPart(
+export function slopedPart(
   z1: number,
   y1: number,
   z2: number,
@@ -153,7 +153,7 @@ function extrudeProfile(pts: Point2[], width: number, bevel: number): THREE.Buff
   return geo;
 }
 
-function buildBodyGeometry(profiles: Array<{ pts: Point2[]; width: number; bevel?: number }>): THREE.BufferGeometry {
+export function buildBodyGeometry(profiles: Array<{ pts: Point2[]; width: number; bevel?: number }>): THREE.BufferGeometry {
   const raw = profiles.map((p) => extrudeProfile(p.pts, p.width, p.bevel ?? 0.04));
   const nonIndexed = raw.map((g) => (g.index ? g.toNonIndexed() : g));
   const merged = mergeGeometries(nonIndexed, false);
@@ -212,7 +212,7 @@ function buildBlinkerGeo(x: number, y: number, zFront: number, zRear: number, si
   ]);
 }
 
-function buildWheelGeo(radius: number, width: number): THREE.BufferGeometry {
+export function buildWheelGeo(radius: number, width: number): THREE.BufferGeometry {
   const tire = new THREE.CylinderGeometry(radius, radius, width, 12, 1, false);
   const hub = new THREE.CylinderGeometry(radius * 0.56, radius * 0.56, width * 1.04, 8, 1, false);
   const matrix = compose(0, 0, 0, 0, 0, Math.PI / 2);
