@@ -446,7 +446,7 @@ pub fn sim_step(
             app.world.total_length,
             clamped_dt,
         )
-        if ev.play_door {
+        if ev.just_opened_doors {
             audio_ev |= (1 << 2)
         }
         if boarded_now {

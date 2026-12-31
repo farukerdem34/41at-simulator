@@ -193,10 +193,10 @@ test "stop bay alignment, manual door control, and trip progression" {
     assert ev_open.play_door
     assert ev_open.just_opened_doors
 
-    // Pressing F again closes doors manually and advances stop
+    // Pressing F again closes doors manually and advances stop (without replaying door SFX)
     let ev_close = update_trip_loop(mut trip, moving_bus, route, stops, true, 0.1)
     assert !trip.boarding
-    assert ev_close.play_door
+    assert !ev_close.play_door
     assert ev_close.just_closed_doors
     assert ev_close.completed_stop
     assert trip.stops_completed == 1
@@ -597,6 +597,52 @@ test "wasm bridge builder, step, and buffer exports" {
     assert out[19] > 700.0
     assert sim_get_f32_len(ah, 100) > 0
     assert sim_get_f32_len(ah, 101) > 0
+
+    sim_destroy(ah)
+}
+
+test "wasm door sound plays on open only" {
+    let bh = sim_builder_new()
+    assert bh != 0
+
+    let route_txt = "0.0 100.0 0.0 0\n0.0 100.0 300.0 0\n"
+    let stops_txt = "-8.5|100.0|40.0|1|40.0|Ayazağa\n-8.5|100.0|240.0|1|240.0|Davutpaşa YTÜ\n"
+    assert sim_builder_load_file(bh, 0, std.bytes.of_str(route_txt)) == 0
+    assert sim_builder_load_file(bh, 1, std.bytes.of_str(stops_txt)) == 0
+
+    let ah = sim_builder_finalize(bh)
+    assert ah != 0
+
+    let zero_f32: f32 = 0.0
+    let out: Vec<f32> = Vec.filled(76, zero_f32)
+
+    // Warp 28m before stop 0 (edge bit 8 = 256), drive into bay, and stop
+    let _w = sim_step(ah, 0.016, 0, 256, 0.0, 0.0, mut out.items.slice_mut(0, 76))
+    for _d in 0..200 {
+        let _s = sim_step(ah, 0.04, 1, 0, 0.0, 0.0, mut out.items.slice_mut(0, 76))
+        if out[17] >= 36.0 {
+            break
+        }
+    }
+    for _b in 0..200 {
+        let _s = sim_step(ah, 0.04, 16, 0, 0.0, 0.0, mut out.items.slice_mut(0, 76))
+        if out[40] > 0.5 {
+            break
+        }
+    }
+    assert out[40] > 0.5 // can_open_doors
+
+    // Press F (edge bit 9 = 512) to open doors -> audio bit 2 (4) must fire
+    let _o = sim_step(ah, 0.016, 0, 512, 0.0, 0.0, mut out.items.slice_mut(0, 76))
+    assert out[38] > 0.5 // boarding
+    let audio_open = std.f64.round(out[71].to_f64()).to_u32()
+    assert (audio_open & 4) != 0
+
+    // Press F again to close doors -> audio bit 2 (4) must NOT fire
+    let _c = sim_step(ah, 0.016, 0, 512, 0.0, 0.0, mut out.items.slice_mut(0, 76))
+    assert out[38] < 0.5 // !boarding
+    let audio_close = std.f64.round(out[71].to_f64()).to_u32()
+    assert (audio_close & 4) == 0
 
     sim_destroy(ah)
 }
