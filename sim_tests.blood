@@ -1186,3 +1186,62 @@ test "parse osm_props GN/FL landmarks and sim_teleport_to_route_dist" {
 
     sim_destroy(ah)
 }
+
+test "passenger boarding timings vary naturally and queues stay spaced" {
+    let h_a = timing_hash_unit(1)
+    let h_b = timing_hash_unit(2)
+    assert h_a >= 0.0 && h_a < 1.0
+    assert h_b >= 0.0 && h_b < 1.0
+    assert h_a != h_b
+
+    let b1 = passenger_board_interval(1)
+    let b2 = passenger_board_interval(2)
+    assert b1 >= 0.38 && b1 <= 1.0
+    assert b2 >= 0.38 && b2 <= 1.0
+    assert b1 != b2
+    // Deterministic repeat
+    assert passenger_board_interval(1) == b1
+
+    let a1 = passenger_alight_interval(3)
+    let a2 = passenger_alight_interval(4)
+    assert a1 >= 0.35 && a1 <= 0.80
+    assert a2 >= 0.35 && a2 <= 0.80
+    assert a1 != a2
+
+    let route = parse_route_text("0.0 100.0 0.0\n0.0 100.0 300.0\n")?
+    let stops: Vec<Stop> = [
+        Stop { x: -8.5, y: 100.0, z: 20.0, is_major: true, route_dist: 20.0, name: "Ayazağa" },
+        Stop { x: -8.5, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Davutpaşa YTÜ" },
+    ]
+    let bus = make_bus_state(-4.2, 100.0, 20.0, 0.0)
+    bus.route_dist = 20.0
+    let peds = init_pedestrians(route, stops, 300.0, 20.0)
+    let trip = new_trip_state(stops, bus)
+    let ev_open = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
+    let no_ev = StopEvents {
+        play_door: false,
+        just_opened_doors: false,
+        just_closed_doors: false,
+        completed_stop: false,
+        missed_stop: false,
+    }
+    let _b0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev_open, 300.0, 0.1)
+    for _step in 0..12 {
+        let _b = update_pedestrians(mut peds, mut bus, route, stops, mut trip, no_ev, 300.0, 0.1)
+    }
+    let count: i32 = 0
+    let min_d2: f64 = 1.0e9
+    for i in 0..peds.len() {
+        if peds[i].state != 2 { continue }
+        count += 1
+        for j in (i + 1)..peds.len() {
+            if peds[j].state != 2 { continue }
+            let dx = peds[i].x - peds[j].x
+            let dz = peds[i].z - peds[j].z
+            let d2 = dx * dx + dz * dz
+            if d2 < min_d2 { min_d2 = d2 }
+        }
+    }
+    assert count >= 2
+    assert min_d2 > 0.25 * 0.25
+}

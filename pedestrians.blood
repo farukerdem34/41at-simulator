@@ -24,6 +24,24 @@ pub struct Pedestrian {
     pub target_z: f64
 }
 
+/// Deterministic pseudo-random value in [0, 1) for natural passenger timing.
+pub fn timing_hash_unit(seed: u64) -> f64 {
+    let s1 = (seed * 1103515245 + 12345) % 2147483648
+    let s2 = (s1 * 1103515245 + 12345) % 2147483648
+    (s2 % 100000).to_f64() / 100000.0
+}
+
+/// Seconds a passenger takes to tap the Akbil and step aboard.
+pub fn passenger_board_interval(seed: u64) -> f64 {
+    let slow_payment: f64 = if (seed % 9) == 0 { 0.22 } else { 0.0 }
+    0.38 + timing_hash_unit(seed) * 0.40 + slow_payment
+}
+
+/// Seconds between successive passengers stepping off at the middle door.
+pub fn passenger_alight_interval(seed: u64) -> f64 {
+    0.35 + timing_hash_unit(seed) * 0.45
+}
+
 /// Returns deterministic waiting passenger count for a stop based on stop importance.
 pub fn waiting_count_for_stop(stop_idx: u64, is_major: bool, total_stops: u64) -> u64 {
     if stop_idx + 1 >= total_stops {
@@ -219,13 +237,15 @@ pub fn update_pedestrians(
             let spawned = for i in 0..peds.len() {
                 if peds[i].state == 4 {
                     let p = peds[i]
-                    let stagger = (trip.stop_alighted % 3).to_f64() * 0.7
+                    let stagger_seed = trip.stop_alighted.to_u64() * 13 + trip.next_stop_idx * 7
+                    let stagger = timing_hash_unit(stagger_seed) * 2.4
+                    let outward = timing_hash_unit(stagger_seed + 101) * 0.8
                     p.state = 3
                     p.x = mid_door_x
                     p.y = bus.y + 0.16
                     p.z = mid_door_z
-                    p.target_x = alight_target_x + stagger * sin_y
-                    p.target_z = alight_target_z + stagger * cos_y
+                    p.target_x = alight_target_x + stagger * sin_y - outward * cos_y
+                    p.target_z = alight_target_z + stagger * cos_y + outward * sin_y
                     p.route_dist = bus.route_dist
                     p.side_offset = 8.6
                     peds[i] = p
@@ -239,7 +259,8 @@ pub fn update_pedestrians(
                 bus.passengers_onboard -= 1
                 trip.stop_alighted += 1
                 trip.total_alighted += 1
-                trip.alight_cooldown = 0.55
+                let alight_seed = trip.stop_alighted.to_u64() * 13 + trip.next_stop_idx * 7
+                trip.alight_cooldown = passenger_alight_interval(alight_seed)
             }
         }
     }
@@ -272,36 +293,75 @@ pub fn update_pedestrians(
             // Waiting at stop shelter
             p.walk_phase = 0.0
         } else if p.state == 2 {
-            // Walking to bus front door and queuing for one-by-one Akbil tap
+            // Walk to a queue slot behind the front door; front slot taps Akbil and boards
             if !trip.boarding || p.stop_idx != trip.next_stop_idx {
                 p.state = 1
                 p.walk_phase = 0.0
             } else {
-                let dx = front_door_x - p.x
-                let dz = front_door_z - p.z
+                let my_dx = front_door_x - p.x
+                let my_dz = front_door_z - p.z
+                let my_d2 = my_dx * my_dx + my_dz * my_dz
+                // Stable index-ordered queue slots so passengers never swap targets
+                let queue_rank: u64 = 0
+                for k in 0..i {
+                    if peds[k].state == 2 && peds[k].stop_idx == trip.next_stop_idx {
+                        queue_rank += 1
+                    }
+                }
+                // Queue runs backward along the bus side; bus forward is (sin_y, cos_y)
+                let rear_step = queue_rank.to_f64() * 0.62
+                let curb_step = std.f64.min(queue_rank.to_f64(), 2.0) * 0.16
+                let slot_x = front_door_x - rear_step * sin_y - curb_step * cos_y
+                let slot_z = front_door_z - rear_step * cos_y + curb_step * sin_y
+                let dx = slot_x - p.x
+                let dz = slot_z - p.z
                 let dist = std.f64.sqrt(dx * dx + dz * dz)
-                if dist < 1.25 {
+                let at_door = std.f64.sqrt(my_d2) < 1.25
+                if queue_rank == 0 && at_door {
                     if !boarded_this_tick && trip.akbil_cooldown <= 0.0 {
+                        let board_seed = i * 17 + trip.next_stop_idx * 31 + trip.stop_boarded.to_u64() * 53
                         p.state = 4
                         p.walk_phase = 0.0
                         bus.passengers_onboard += 1
                         trip.stop_boarded += 1
                         trip.total_boarded += 1
                         trip.total_fare_tl += AKBIL_FARE_TL
-                        trip.akbil_cooldown = 0.70
+                        trip.akbil_cooldown = passenger_board_interval(board_seed)
                         someone_boarded = true
                         boarded_this_tick = true
                     } else {
                         p.walk_phase = 0.0
-                        p.yaw_deg = std.f64.atan2(dx, dz) * 180.0 / std.f64.PI
+                        p.yaw_deg = std.f64.atan2(my_dx, my_dz) * 180.0 / std.f64.PI
                     }
+                } else if dist < 0.18 {
+                    p.walk_phase = 0.0
+                    p.yaw_deg = std.f64.atan2(my_dx, my_dz) * 180.0 / std.f64.PI
                 } else {
+                    // Keep personal space: hold if another queuing passenger blocks the way
                     let step = p.speed * 1.3 * dt
-                    p.x += (dx / dist) * step
-                    p.z += (dz / dist) * step
+                    let nx = p.x + (dx / dist) * step
+                    let nz = p.z + (dz / dist) * step
+                    let blocked = for k in 0..i {
+                        if peds[k].state != 2 || peds[k].stop_idx != trip.next_stop_idx {
+                            continue
+                        }
+                        let bdx = nx - peds[k].x
+                        let bdz = nz - peds[k].z
+                        if bdx * bdx + bdz * bdz < 0.42 * 0.42 {
+                            break true
+                        }
+                    } else {
+                        false
+                    }
+                    if !blocked {
+                        p.x = nx
+                        p.z = nz
+                        p.walk_phase += p.speed * 5.8 * dt
+                    } else {
+                        p.walk_phase = 0.0
+                    }
                     p.y = bus.y + 0.14
                     p.yaw_deg = std.f64.atan2(dx, dz) * 180.0 / std.f64.PI
-                    p.walk_phase += p.speed * 5.8 * dt
                 }
             }
         } else if p.state == 3 {
