@@ -28,8 +28,8 @@
 **Interfaces:**
 - Produces: `class PlayerBusModel { group; update(state: FrameState): void; dispose? }`; `cockpit.ts` constructs it and delegates exterior updates.
 
-- [ ] Build extruded beveled side-profile body (~2.55 w × 3.15 h × 11.4 l) yellow with white roof, dark window band, wheel arches/cylinders, bumpers, mirrors, destination board, AC pod, roof hatches.
-- [ ] Build door groups (front right 2-leaf, middle right 2-leaf) with glass; wiper groups on windshield; lamp meshes with materials for head, brake, reverse, left/right signal.
-- [ ] Place headlight rig (from lightEffects) and brake glow; add wheels with pivots for spin/steer.
-- [ ] `update(state)`: position/rotation with pitch+yaw+roll; wheels spin by `frontWheelRad` and front steer by `steerWheelDeg * 0.6` clamped ±35°; doors rotate/slide by `doorAnim`; wipers by `wiperPhase` when `isWet`; signals blink with `sin(simTime*7.5)`; brake/reverse/headlight materials driven by state.
-- [ ] Verify `npm run typecheck`, `npm run build`.
+- [x] Build extruded beveled side-profile body (~2.55 w × 3.15 h × 11.4 l) yellow with white roof, dark window band, wheel arches/cylinders, bumpers, mirrors, destination board, AC pod, roof hatches.
+- [x] Build door groups (front right 2-leaf, middle right 2-leaf) with glass; wiper groups on windshield; lamp meshes with materials for head, brake, reverse, left/right signal.
+- [x] Place headlight rig (from lightEffects) and brake glow; add wheels with pivots for spin/steer.
+- [x] `update(state)`: position/rotation with pitch+yaw+roll; wheels spin by `frontWheelRad` and front steer by `steerWheelDeg * 0.6` clamped ±35°; doors rotate/slide by `doorAnim`; wipers by `wiperPhase` when `isWet`; signals blink with `sin(simTime*7.5)`; brake/reverse/headlight materials driven by state.
+- [x] Verify `npm run typecheck`, `npm run build`.

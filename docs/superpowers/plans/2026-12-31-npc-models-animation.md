@@ -29,16 +29,16 @@
 - Produces: `createVehicleTemplate(type: number)` returning shared `{ geometries, partTransforms }` and `instantiateVehicle(type, colorIdx)` returning `VehicleHandles` with bodyMat, headMat, brakeMat, blinker mats, wheels[4], taxiTop, glass, type-specific extras.
 - Produces: `stepWheelSpin(handles, speed, dt)` and per-wheel angle persistence.
 
-- [ ] Extruded beveled profiles per type with dark glass panels, bumpers, wheel cylinders (tire+hub), lights, roof sign (taxi) or cargo box (truck) or destination board (bus).
-- [ ] Replace `createTrafficPool` single-box model with per-type instantiation; map `vtype` to template geometry without non-uniform scale distortion.
-- [ ] Animate wheels: rolling angle from `speed * dt / 0.33`, front steering from `steerRad`, body tiny lateral lean from steer/speed.
-- [ ] Verify typecheck + build.
+- [x] Extruded beveled profiles per type with dark glass panels, bumpers, wheel cylinders (tire+hub), lights, roof sign (taxi) or cargo box (truck) or destination board (bus).
+- [x] Replace `createTrafficPool` single-box model with per-type instantiation; map `vtype` to template geometry without non-uniform scale distortion.
+- [x] Animate wheels: rolling angle from `speed * dt / 0.33`, front steering from `steerRad`, body tiny lateral lean from steer/speed.
+- [x] Verify typecheck + build.
 
 ### Task 2: Articulated pedestrian model
 
 **Files:** Modify `web/src/renderer/npcModels.ts`, `web/src/renderer/dynamicEntities.ts`
 
-- [ ] Shared geometry: tapered torso/coat, head + hair, upper/lower leg groups with hip/knee pivots, upper/lower arm with shoulder/elbow pivots, shoes.
-- [ ] Walk cycle from `walk_phase`: hip swing ±30°, knee bends on recovery, shoulder swing opposite, elbow slight bend, torso bob; waiting (`state == 1`) idle weight-shift/head sway using `simTime` + index; state 4 hidden.
-- [ ] Apply coat colors per ped; keep pool count.
-- [ ] Verify typecheck + build; add node assert self-check for gait angle pure helper if extracted.
+- [x] Shared geometry: tapered torso/coat, head + hair, upper/lower leg groups with hip/knee pivots, upper/lower arm with shoulder/elbow pivots, shoes.
+- [x] Walk cycle from `walk_phase`: hip swing ±30°, knee bends on recovery, shoulder swing opposite, elbow slight bend, torso bob; waiting (`state == 1`) idle weight-shift/head sway using `simTime` + index; state 4 hidden.
+- [x] Apply coat colors per ped; keep pool count.
+- [x] Verify typecheck + build; add node assert self-check for gait angle pure helper if extracted.
