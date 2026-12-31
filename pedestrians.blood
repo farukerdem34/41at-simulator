@@ -25,8 +25,8 @@ pub struct Pedestrian {
 }
 
 /// Returns deterministic waiting passenger count for a stop based on stop importance.
-pub fn waiting_count_for_stop(stop_idx: u64, is_major: bool, is_last_stop: bool) -> u64 {
-    if is_last_stop {
+pub fn waiting_count_for_stop(stop_idx: u64, is_major: bool, total_stops: u64) -> u64 {
+    if stop_idx + 1 >= total_stops {
         0
     } else if is_major {
         4 + (stop_idx % 3)
@@ -39,13 +39,13 @@ pub fn waiting_count_for_stop(stop_idx: u64, is_major: bool, is_last_stop: bool)
 pub fn alighting_count_for_stop(
     stop_idx: u64,
     is_major: bool,
-    is_last_stop: bool,
+    total_stops: u64,
     onboard: i32,
 ) -> i32 {
     if onboard <= 0 {
         return 0
     }
-    if is_last_stop {
+    if stop_idx + 1 >= total_stops {
         return onboard
     }
     let extra: u64 = if is_major { 1 } else { 0 }
@@ -120,8 +120,7 @@ pub fn init_pedestrians(
     // Variable waiting passengers at each bus stop (0 at final terminus)
     for s_idx in 0..stops.len() {
         let st = stops[s_idx]
-        let is_last = s_idx + 1 >= stops.len()
-        let count = waiting_count_for_stop(s_idx, st.is_major, is_last)
+        let count = waiting_count_for_stop(s_idx, st.is_major, stops.len())
         let pose = sample_route_at_dist(route, st.route_dist, 0)
         for k in 0..count {
             let col = (k % 3).to_f64() - 1.0
@@ -160,8 +159,7 @@ pub fn update_pedestrians(
     route: [RoutePoint],
     stops: [Stop],
     mut trip: TripState,
-    just_opened_doors: bool,
-    just_closed_doors: bool,
+    ev: StopEvents,
     total_len: f64,
     dt: f64,
 ) -> bool {
@@ -181,7 +179,7 @@ pub fn update_pedestrians(
     let alight_target_x = mid_door_x - 3.6 * cos_y
     let alight_target_z = mid_door_z + 3.6 * sin_y
 
-    if just_opened_doors {
+    if ev.just_opened_doors {
         let waiting_cnt: i32 = 0
         for i in 0..peds.len() {
             let p = peds[i]
@@ -194,15 +192,14 @@ pub fn update_pedestrians(
         trip.stop_boarding_total = waiting_cnt
         trip.stop_boarded = 0
 
-        let is_last = trip.next_stop_idx + 1 >= stops.len()
         let is_maj = if trip.next_stop_idx < stops.len() { stops[trip.next_stop_idx].is_major } else { false }
-        trip.stop_alighting_total = alighting_count_for_stop(trip.next_stop_idx, is_maj, is_last, bus.passengers_onboard)
+        trip.stop_alighting_total = alighting_count_for_stop(trip.next_stop_idx, is_maj, stops.len(), bus.passengers_onboard)
         trip.stop_alighted = 0
         trip.akbil_cooldown = 0.0
         trip.alight_cooldown = 0.0
     }
 
-    if just_closed_doors {
+    if ev.just_closed_doors {
         for i in 0..peds.len() {
             let p = peds[i]
             if p.state == 2 {
@@ -219,8 +216,7 @@ pub fn update_pedestrians(
 
         // Staggered alighting from middle door
         if trip.stop_alighted < trip.stop_alighting_total && trip.alight_cooldown <= 0.0 && bus.passengers_onboard > 0 {
-            let spawned = false
-            for i in 0..peds.len() {
+            let spawned = for i in 0..peds.len() {
                 if peds[i].state == 4 {
                     let p = peds[i]
                     let stagger = (trip.stop_alighted % 3).to_f64() * 0.7
@@ -233,9 +229,10 @@ pub fn update_pedestrians(
                     p.route_dist = bus.route_dist
                     p.side_offset = 8.6
                     peds[i] = p
-                    spawned = true
-                    break
+                    break true
                 }
+            } else {
+                false
             }
             // Decrement even if no hidden slot was left so alighting never deadlocks
             if spawned || bus.passengers_onboard > 0 {

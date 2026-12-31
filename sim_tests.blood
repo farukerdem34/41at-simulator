@@ -316,10 +316,10 @@ test "pedestrians walk on sidewalks, queue one-by-one for akbil, and alight at t
         Stop { x: -8.5, y: 100.0, z: 20.0, is_major: true, route_dist: 20.0, name: "Ayazağa" },
         Stop { x: -8.5, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Davutpaşa YTÜ" },
     ]
-    assert waiting_count_for_stop(0, true, false) == 4
-    assert waiting_count_for_stop(1, false, false) == 3
-    assert waiting_count_for_stop(1, true, true) == 0
-    assert alighting_count_for_stop(1, true, true, 12) == 12
+    assert waiting_count_for_stop(0, true, 2) == 4
+    assert waiting_count_for_stop(1, false, 3) == 3
+    assert waiting_count_for_stop(1, true, 2) == 0
+    assert alighting_count_for_stop(1, true, 2, 12) == 12
 
     let bus = make_bus_state(-4.2, 100.0, 20.0, 0.0)
     bus.route_dist = 20.0
@@ -334,7 +334,14 @@ test "pedestrians walk on sidewalks, queue one-by-one for akbil, and alight at t
     assert trip.boarding
 
     // Open doors: 4 waiting start walking, alighting begins
-    let _b0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, true, false, 300.0, 0.1)
+    let no_ev = StopEvents {
+        play_door: false,
+        just_opened_doors: false,
+        just_closed_doors: false,
+        completed_stop: false,
+        missed_stop: false,
+    }
+    let _b0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev, 300.0, 0.1)
     assert trip.stop_boarding_total == 4
     assert trip.stop_alighting_total >= 1
     assert trip.stop_alighting_total <= 3
@@ -343,7 +350,7 @@ test "pedestrians walk on sidewalks, queue one-by-one for akbil, and alight at t
     // Step enough time for passengers to reach door, but check one-by-one Akbil cadence
     let boarded_events: i32 = 0
     for _step in 0..80 {
-        let b = update_pedestrians(mut peds, mut bus, route, stops, mut trip, false, false, 300.0, 0.1)
+        let b = update_pedestrians(mut peds, mut bus, route, stops, mut trip, no_ev, 300.0, 0.1)
         if b {
             boarded_events += 1
         }
@@ -366,11 +373,11 @@ test "pedestrians walk on sidewalks, queue one-by-one for akbil, and alight at t
     bus.route_dist = 200.0
     let ev_last_open = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
     assert ev_last_open.just_opened_doors
-    let _bl0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, true, false, 300.0, 0.1)
+    let _bl0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev_last_open, 300.0, 0.1)
     assert trip.stop_boarding_total == 0
     assert trip.stop_alighting_total == bus.passengers_onboard + 1
     for _step in 0..150 {
-        let _bl = update_pedestrians(mut peds, mut bus, route, stops, mut trip, false, false, 300.0, 0.1)
+        let _bl = update_pedestrians(mut peds, mut bus, route, stops, mut trip, no_ev, 300.0, 0.1)
     }
     assert bus.passengers_onboard == 0
     assert trip.boarding_ready_to_close
@@ -388,10 +395,10 @@ test "early door close reverts unboarded passengers back to waiting at stop" {
     let trip = new_trip_state(stops, bus)
 
     let ev_open = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
-    let _b0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev_open.just_opened_doors, false, 300.0, 0.1)
+    let _b0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev_open, 300.0, 0.1)
     // Close immediately before anyone reaches the front door
     let ev_close = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
-    let _b1 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, false, ev_close.just_closed_doors, 300.0, 0.1)
+    let _b1 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev_close, 300.0, 0.1)
     assert trip.total_boarded == 0
     assert trip.total_fare_tl == 0
 

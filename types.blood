@@ -120,7 +120,6 @@ pub struct AudioHandles {
 
 pub const AKBIL_FARE_TL: i32 = 27
 
-@derive(Copy)
 pub struct TripState {
     pub next_stop_idx: u64
     pub stops_completed: u64
