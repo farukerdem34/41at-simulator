@@ -134,7 +134,21 @@ async function bootstrap(): Promise<void> {
 
       // Initial 0-dt step so start screen already shows frame 0 behind overlay
       const initialState = bridge.step(0, 0, 0, 0, 0);
-      applyCameraAndRender(initialState, camera, worldMgr, busRig, dynMgr, bridge, scene, renderer, post, hud, staticWorld);
+      applyCameraAndRender(
+        initialState,
+        camera,
+        worldMgr,
+        busRig,
+        dynMgr,
+        bridge,
+        scene,
+        renderer,
+        post,
+        hud,
+        staticWorld,
+        false,
+        input.isRetroMode(),
+      );
 
       const dirInfo = ROUTE_DIRECTIONS[dir];
       loadBar.style.width = '100%';
@@ -205,6 +219,7 @@ async function bootstrap(): Promise<void> {
         hud,
         activeWorld,
         input.isAiDebugEnabled(),
+        retro,
       );
       requestAnimationFrame(tick);
     };
@@ -242,6 +257,7 @@ function applyCameraAndRender(
   hud: RetroHudRenderer,
   staticWorld: ReturnType<WasmSimBridge['extractStaticWorld']>,
   aiDebug = false,
+  retroMode = false,
 ): void {
   const fovy = state.firstPerson ? 72 : 55;
   if (camera.fov !== fovy) {
@@ -268,7 +284,7 @@ function applyCameraAndRender(
 
   post.setAtmosphereParams(state.nightFactor, state.isWet ? 1 : 0, state.warmth);
   post.render(renderer, scene, camera);
-  hud.render(state, staticWorld, traffic, camera, aiDebug);
+  hud.render(state, staticWorld, traffic, camera, aiDebug, retroMode);
 }
 
 void bootstrap();
