@@ -1,14 +1,7 @@
 Package {
     name: "at_sim"
     version: "0.1.0"
-    entry: "at_sim.main"
     ffi: Ffi {
-        symbols: ["rl_*"]
-        macos: Link {
-            c_sources: ["c_src/rl_shim.c"]
-            c_flags: ["-I/opt/homebrew/include"]
-            libs: ["raylib"]
-            ld_flags: ["-L/opt/homebrew/lib", "-Wl,-rpath,/opt/homebrew/lib"]
-        }
+        symbols: []
     }
 }

@@ -13,3 +13,8 @@ data/turkey-*.osm.pbf
 *.obj
 /at_sim
 .env
+web/node_modules/
+web/dist/
+web/public/at_sim.wasm
+web/public/data/
+web/public/sfx/
