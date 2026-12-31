@@ -71,6 +71,7 @@ pub extern service Rl {
     fn draw_traffic_vehicle(cx: f32, cy: f32, cz: f32, yaw_deg: f32, pitch_deg: f32, vtype: i32, color_idx: i32, braking: bool, headlights: bool) = "rl_draw_traffic_vehicle"
     fn draw_human(x: f32, y: f32, z: f32, yaw_deg: f32, walk_phase: f32, coat_r: u8, coat_g: u8, coat_b: u8, pants_r: u8, pants_g: u8, pants_b: u8) = "rl_draw_human"
     fn draw_oriented_box(cx: f32, cy: f32, cz: f32, yaw_deg: f32, pitch_deg: f32, ox: f32, oy: f32, oz: f32, sx: f32, sy: f32, sz: f32, r: u8, g: u8, b: u8, a: u8) = "rl_draw_oriented_box"
+    fn update_cockpit_cluster(speed_kmh: f32, rpm: f32, gear: i32, air_bar: f32, passengers: i32, left_sig: bool, right_sig: bool, doors_open: bool, handbrake: bool, harsh_g: bool, headlights_on: bool, sim_time: f64) = "rl_update_cockpit_cluster"
     fn draw_cockpit(cx: f32, cy: f32, cz: f32, yaw_deg: f32, pitch_deg: f32, roll_deg: f32, steer_wheel_deg: f32, wiper_phase: f32, speed_kmh: f32, rpm: f32, door_anim: f32, akbil_flash: f32, left_sig: bool, right_sig: bool, doors_open: bool, is_wet: bool, sim_time: f64) = "rl_draw_cockpit"
 
     fn file_exists(path: [u8]) -> bool = "rl_file_exists"

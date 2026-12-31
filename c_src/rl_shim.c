@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,6 +14,9 @@
 
 static Model g_models[MAX_MODELS];
 static bool g_model_used[MAX_MODELS];
+
+static RenderTexture2D g_cluster_rt;
+static bool g_cluster_ready = false;
 
 static Sound g_sounds[MAX_SOUNDS];
 static bool g_sound_used[MAX_SOUNDS];
@@ -275,6 +279,10 @@ void rl_init_window(int32_t width, int32_t height, const uint8_t *title_ptr, siz
 }
 
 void rl_close_window(void) {
+    if (g_cluster_ready) {
+        UnloadRenderTexture(g_cluster_rt);
+        g_cluster_ready = false;
+    }
     for (int i = 0; i < MAX_MODELS; i++) {
         if (g_model_used[i]) {
             UnloadModel(g_models[i]);
@@ -1067,6 +1075,155 @@ void rl_draw_oriented_box(
     rlRotatef(-pitch_deg, 1.0f, 0.0f, 0.0f);
     DrawCube((Vector3){ ox, oy, oz }, sx, sy, sz, make_color(r, g, b, a));
     rlPopMatrix();
+}
+
+static void draw_cluster_dial(
+    int cx, int cy, int radius,
+    float frac,
+    int tick_count,
+    int red_from_tick,
+    const char *const *labels,
+    int label_step,
+    const char *caption
+) {
+    const float deg2rad = 3.14159265f / 180.0f;
+    DrawCircle(cx, cy, (float)radius, make_color(20, 24, 31, 255));
+    DrawCircleLines(cx, cy, (float)radius, make_color(72, 80, 94, 255));
+    DrawCircleLines(cx, cy, (float)(radius - 2), make_color(38, 44, 54, 255));
+
+    for (int i = 0; i <= tick_count; i++) {
+        float t = (float)i / (float)tick_count;
+        float ang = (135.0f + t * 270.0f) * deg2rad;
+        float ca = cosf(ang);
+        float sa = sinf(ang);
+        bool major = (i % label_step) == 0;
+        bool is_red = (red_from_tick >= 0 && i >= red_from_tick);
+        float r_outer = (float)(radius - 5);
+        float r_inner = major ? (float)(radius - 14) : (float)(radius - 10);
+        Color tc = is_red ? make_color(235, 76, 58, 255)
+                          : (major ? make_color(224, 230, 240, 255) : make_color(120, 130, 146, 255));
+        DrawLineEx(
+            (Vector2){ (float)cx + ca * r_inner, (float)cy + sa * r_inner },
+            (Vector2){ (float)cx + ca * r_outer, (float)cy + sa * r_outer },
+            major ? 2.2f : 1.3f,
+            tc
+        );
+        if (major && labels != NULL) {
+            const char *lbl = labels[i / label_step];
+            int tw = MeasureText(lbl, 11);
+            float lr = (float)(radius - 24);
+            int lx = (int)((float)cx + ca * lr) - tw / 2;
+            int ly = (int)((float)cy + sa * lr) - 5;
+            DrawText(lbl, lx, ly, 11, is_red ? make_color(240, 96, 78, 255) : make_color(200, 208, 220, 255));
+        }
+    }
+
+    int cw = MeasureText(caption, 11);
+    DrawText(caption, cx - cw / 2, cy + 32, 11, make_color(142, 152, 168, 255));
+
+    float clamped = fmaxf(0.0f, fminf(1.0f, frac));
+    float needle_ang = (135.0f + clamped * 270.0f) * deg2rad;
+    float nx = cosf(needle_ang);
+    float ny = sinf(needle_ang);
+    DrawLineEx(
+        (Vector2){ (float)cx - nx * 10.0f, (float)cy - ny * 10.0f },
+        (Vector2){ (float)cx + nx * (float)(radius - 10), (float)cy + ny * (float)(radius - 10) },
+        3.0f,
+        make_color(240, 82, 48, 255)
+    );
+    DrawCircle(cx, cy, 7.0f, make_color(44, 48, 56, 255));
+    DrawCircle(cx, cy, 4.0f, make_color(210, 215, 224, 255));
+}
+
+void rl_update_cockpit_cluster(
+    float speed_kmh, float rpm, int32_t gear, float air_bar, int32_t passengers,
+    bool left_sig, bool right_sig, bool doors_open, bool handbrake,
+    bool harsh_g, bool headlights_on, double sim_time
+) {
+    if (!g_cluster_ready) {
+        g_cluster_rt = LoadRenderTexture(512, 224);
+        SetTextureFilter(g_cluster_rt.texture, TEXTURE_FILTER_BILINEAR);
+        g_cluster_ready = true;
+    }
+
+    BeginTextureMode(g_cluster_rt);
+    ClearBackground(make_color(14, 17, 22, 255));
+    DrawRectangleLines(2, 2, 508, 220, make_color(52, 58, 68, 255));
+
+    static const char *const spd_labels[] = { "0", "20", "40", "60", "80", "100" };
+    float spd_abs = fabsf(speed_kmh);
+    draw_cluster_dial(106, 118, 74, spd_abs / 100.0f, 10, -1, spd_labels, 2, "km/h");
+
+    static const char *const rpm_labels[] = { "0", "5", "10", "15", "20", "25" };
+    draw_cluster_dial(406, 118, 74, rpm / 2500.0f, 10, 8, rpm_labels, 2, "x100");
+
+    // Center digital info display
+    DrawRectangle(194, 44, 124, 140, make_color(20, 24, 32, 255));
+    DrawRectangleLines(194, 44, 124, 140, make_color(64, 72, 86, 255));
+
+    char buf[32];
+    int spd_int = (int)roundf(spd_abs);
+    snprintf(buf, sizeof(buf), "%d", spd_int);
+    int sw = MeasureText(buf, 42);
+    DrawText(buf, 256 - sw / 2, 50, 42, make_color(244, 246, 250, 255));
+    int uw = MeasureText("km/h", 12);
+    DrawText("km/h", 256 - uw / 2, 91, 12, make_color(136, 144, 158, 255));
+
+    const char *g_str = "D";
+    if (gear < 0) g_str = "R";
+    else if (gear == 0) g_str = "N";
+    else if (gear == 1) g_str = "D1";
+    else if (gear == 2) g_str = "D2";
+    else if (gear == 3) g_str = "D3";
+    else if (gear == 4) g_str = "D4";
+    else if (gear == 5) g_str = "D5";
+    else if (gear == 6) g_str = "D6";
+    int gw = MeasureText(g_str, 28);
+    DrawText(g_str, 256 - gw / 2, 108, 28, make_color(236, 184, 52, 255));
+
+    float air_frac = fmaxf(0.0f, fminf(1.0f, air_bar / 10.0f));
+    bool low_air = air_bar < 6.0f;
+    DrawRectangle(206, 141, 100, 5, make_color(38, 44, 54, 255));
+    DrawRectangle(
+        206, 141, (int)(air_frac * 100.0f), 5,
+        low_air ? make_color(232, 72, 62, 255) : make_color(84, 198, 224, 255)
+    );
+    snprintf(buf, sizeof(buf), "%.1f bar", air_bar);
+    int aw = MeasureText(buf, 14);
+    DrawText(buf, 256 - aw / 2, 149, 14, low_air ? make_color(238, 92, 82, 255) : make_color(178, 212, 226, 255));
+
+    snprintf(buf, sizeof(buf), "%d yolcu", passengers);
+    int pw = MeasureText(buf, 13);
+    DrawText(buf, 256 - pw / 2, 166, 13, make_color(162, 170, 184, 255));
+
+    // Top status strip: signals, harsh G, headlights
+    bool blink_on = sin(sim_time * 7.5) > 0.0;
+    if (left_sig && blink_on) {
+        DrawText("<", 24, 10, 24, make_color(65, 232, 112, 255));
+    }
+    if (right_sig && blink_on) {
+        DrawText(">", 472, 10, 24, make_color(65, 232, 112, 255));
+    }
+    if (harsh_g) {
+        DrawRectangle(194, 12, 32, 20, make_color(228, 120, 38, 255));
+        DrawText("G", 205, 14, 16, make_color(255, 255, 255, 255));
+    }
+    if (headlights_on) {
+        DrawRectangle(234, 12, 46, 20, make_color(34, 136, 124, 255));
+        DrawText("FAR", 243, 15, 14, make_color(236, 252, 248, 255));
+    }
+
+    // Bottom status strip: door & parking brake pills
+    if (doors_open) {
+        DrawRectangle(194, 192, 58, 20, make_color(226, 154, 42, 255));
+        DrawText("KAPI", 205, 195, 14, make_color(18, 20, 24, 255));
+    }
+    if (handbrake) {
+        DrawRectangle(262, 192, 56, 20, make_color(216, 56, 52, 255));
+        DrawText("(P)", 279, 195, 14, make_color(250, 250, 252, 255));
+    }
+
+    EndTextureMode();
 }
 
 void rl_draw_cockpit(

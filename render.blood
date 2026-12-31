@@ -265,9 +265,26 @@ pub fn render_world_scene(
     trip: TripState,
     atmo: AtmoState,
     is_wet: bool,
+    handbrake: bool,
     sim_time: f64,
     bus_model_handle: i32,
 ) needs { Rl } {
+    if cam.first_person {
+        Rl.update_cockpit_cluster(
+            (bus.speed * 3.6).to_f32(),
+            bus.rpm.to_f32(),
+            bus.gear,
+            bus.air_bar.to_f32(),
+            bus.passengers_onboard,
+            bus.left_signal,
+            bus.right_signal,
+            bus.doors_open,
+            handbrake,
+            bus.harsh_g_timer > 0.05,
+            bus.headlights_on,
+            sim_time,
+        )
+    }
     Rl.clear_background(atmo.horizon_r, atmo.horizon_g, atmo.horizon_b, 255)
     let fog_dist: f32 = if is_wet { 280.0 } else { 420.0 }
     Rl.set_atmosphere(
