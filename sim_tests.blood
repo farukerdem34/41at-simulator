@@ -1036,7 +1036,8 @@ test "time of day traffic density scales between rush hour midday and night" {
     for i in 0..cars.len() {
         if cars[i].active { rush_active += 1 }
     }
-    assert rush_active > 55
+    // Peaks stay dense but below the old gridlocking 72-car push
+    assert rush_active > 35 && rush_active <= 55
 
     for step in 0..40 {
         let _tev = update_traffic(mut cars, route, 600.0, bus, parked, tlights, stops, crosswalks, junctions, step.to_f64() * 0.05, 3.0, false, 0.05)
@@ -1244,4 +1245,277 @@ test "passenger boarding timings vary naturally and queues stay spaced" {
     }
     assert count >= 2
     assert min_d2 > 0.25 * 0.25
+}
+
+test "junction gap helpers keep conflicting traffic out of the box" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 400.0 0\n")?
+    let parked: Vec<ParkedCar> = []
+    let bus = make_bus_state(4.2, 100.0, 20.0, 0.0)
+    bus.route_dist = 20.0
+    bus.speed = 0.0
+    let src = init_traffic(route, 400.0, bus, parked, 13.0)
+    let j = TrafficJunction {
+        route_dist: 100.0,
+        x: 0.0,
+        y: 100.0,
+        z: 100.0,
+        main_fx: 0.0,
+        main_fz: 1.0,
+        cross_fx: 1.0,
+        cross_fz: 0.0,
+        arm_len: 34.0,
+        has_signal: false,
+        tlight_idx: 0,
+        has_left_arm: true,
+        has_right_arm: true,
+    }
+
+    let mc = src[0]
+    mc.active = true
+    mc.ai_mode = AI_MODE_CRUISE
+    mc.direction = 1
+    mc.route_dist = 80.0
+    mc.speed = 10.0
+    mc.lane_offset = 2.0
+    mc.target_lane = 2.0
+    mc.x = 2.0
+    mc.y = 100.0
+    mc.z = 80.0
+    let one_car: Vec<TrafficCar> = []
+    one_car.push(mc)
+    assert !main_corridor_clear_for_cross(j, one_car, bus, 20.0)
+
+    // Stopped car queued upstream of the stop line does not block cross traffic
+    let stopped = src[0]
+    stopped.active = true
+    stopped.ai_mode = AI_MODE_CRUISE
+    stopped.direction = 1
+    stopped.route_dist = 70.0
+    stopped.speed = 0.0
+    stopped.lane_offset = 2.0
+    stopped.target_lane = 2.0
+    stopped.x = 2.0
+    stopped.y = 100.0
+    stopped.z = 70.0
+    let stopped_cars: Vec<TrafficCar> = []
+    stopped_cars.push(stopped)
+    assert main_corridor_clear_for_cross(j, stopped_cars, bus, 20.0)
+
+    // Merge into curb lane is blocked by curb-lane car, not by inner-lane car
+    let curb = src[0]
+    curb.active = true
+    curb.ai_mode = AI_MODE_CRUISE
+    curb.direction = 1
+    curb.route_dist = 80.0
+    curb.speed = 9.0
+    curb.lane_offset = 4.8
+    curb.target_lane = 4.8
+    curb.x = 4.8
+    curb.y = 100.0
+    curb.z = 80.0
+    let curb_cars: Vec<TrafficCar> = []
+    curb_cars.push(curb)
+    assert !main_corridor_clear_for_merge(j, curb_cars, bus, 20.0, 4.2)
+
+    let inner = src[0]
+    inner.active = true
+    inner.ai_mode = AI_MODE_CRUISE
+    inner.direction = 1
+    inner.route_dist = 80.0
+    inner.speed = 9.0
+    inner.lane_offset = 2.0
+    inner.target_lane = 2.0
+    inner.x = 2.0
+    inner.y = 100.0
+    inner.z = 80.0
+    let inner_cars: Vec<TrafficCar> = []
+    inner_cars.push(inner)
+    assert main_corridor_clear_for_merge(j, inner_cars, bus, 20.0, 4.2)
+
+    // An approaching bus also blocks cross traffic
+    let bus_fast = make_bus_state(4.2, 100.0, 80.0, 0.0)
+    bus_fast.route_dist = 80.0
+    bus_fast.speed = 8.0
+    let empty: Vec<TrafficCar> = []
+    assert !main_corridor_clear_for_cross(j, empty, bus_fast, 80.0)
+}
+
+test "unsignalized cross-street car yields to main traffic then proceeds when clear" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 400.0 0\n")?
+    let parked: Vec<ParkedCar> = []
+    let tlights: Vec<TrafficLight> = []
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = [
+        TrafficJunction {
+            route_dist: 100.0,
+            x: 0.0,
+            y: 100.0,
+            z: 100.0,
+            main_fx: 0.0,
+            main_fz: 1.0,
+            cross_fx: 1.0,
+            cross_fz: 0.0,
+            arm_len: 34.0,
+            has_signal: false,
+            tlight_idx: 0,
+            has_left_arm: true,
+            has_right_arm: true,
+        },
+    ]
+    let bus = make_bus_state(4.2, 100.0, 20.0, 0.0)
+    bus.route_dist = 20.0
+    bus.speed = 0.0
+    let src = init_traffic(route, 400.0, bus, parked, 13.0)
+
+    let cross = src[0]
+    cross.active = true
+    cross.ai_mode = AI_MODE_CROSS_STRAIGHT
+    cross.vehicle_type = 1
+    cross.junction_idx = 0
+    cross.cross_dir = 1.0
+    cross.cross_s = -17.5
+    cross.turn_t = 0.0
+    cross.speed = 8.0
+    cross.target_speed = 10.0
+    cross.x = -17.5
+    cross.y = 100.0
+    cross.z = 102.0
+
+    let main_car = src[1]
+    main_car.active = true
+    main_car.ai_mode = AI_MODE_CRUISE
+    main_car.direction = 1
+    main_car.route_dist = 80.0
+    main_car.speed = 10.0
+    main_car.lane_offset = 2.0
+    main_car.target_lane = 2.0
+    main_car.x = 2.0
+    main_car.y = 100.0
+    main_car.z = 80.0
+
+    let cars: Vec<TrafficCar> = []
+    cars.push(cross)
+    cars.push(main_car)
+    let _tev = update_traffic(mut cars, route, 400.0, bus, parked, tlights, stops, crosswalks, junctions, 1.0, 13.0, false, 0.2)
+    assert cars[0].speed < 7.9
+
+    // Same cross car with only a stopped main car upstream now accelerates
+    let stopped_main = src[1]
+    stopped_main.active = true
+    stopped_main.ai_mode = AI_MODE_CRUISE
+    stopped_main.direction = 1
+    stopped_main.route_dist = 65.0
+    stopped_main.speed = 0.0
+    stopped_main.lane_offset = 2.0
+    stopped_main.target_lane = 2.0
+    stopped_main.x = 2.0
+    stopped_main.y = 100.0
+    stopped_main.z = 65.0
+    let clear_cross = src[0]
+    clear_cross.active = true
+    clear_cross.ai_mode = AI_MODE_CROSS_STRAIGHT
+    clear_cross.vehicle_type = 1
+    clear_cross.junction_idx = 0
+    clear_cross.cross_dir = 1.0
+    clear_cross.cross_s = -17.5
+    clear_cross.turn_t = 0.0
+    clear_cross.speed = 8.0
+    clear_cross.target_speed = 10.0
+    clear_cross.x = -17.5
+    clear_cross.y = 100.0
+    clear_cross.z = 102.0
+    let cars2: Vec<TrafficCar> = []
+    cars2.push(clear_cross)
+    cars2.push(stopped_main)
+    let _tev2 = update_traffic(mut cars2, route, 400.0, bus, parked, tlights, stops, crosswalks, junctions, 2.0, 13.0, false, 0.2)
+    assert cars2[0].speed > 8.0
+}
+
+test "junction-mode cars stay in junction modes after collisions and main cars yield in box" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 400.0 0\n")?
+    let parked: Vec<ParkedCar> = []
+    let tlights: Vec<TrafficLight> = []
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = [
+        TrafficJunction {
+            route_dist: 100.0,
+            x: 0.0,
+            y: 100.0,
+            z: 100.0,
+            main_fx: 0.0,
+            main_fz: 1.0,
+            cross_fx: 1.0,
+            cross_fz: 0.0,
+            arm_len: 34.0,
+            has_signal: false,
+            tlight_idx: 0,
+            has_left_arm: true,
+            has_right_arm: true,
+        },
+    ]
+    let bus = make_bus_state(4.2, 100.0, 20.0, 0.0)
+    bus.route_dist = 20.0
+    bus.speed = 0.0
+    let src = init_traffic(route, 400.0, bus, parked, 13.0)
+
+    let a = src[0]
+    a.active = true
+    a.ai_mode = AI_MODE_CROSS_STRAIGHT
+    a.vehicle_type = 1
+    a.junction_idx = 0
+    a.cross_dir = 1.0
+    a.cross_s = 0.0
+    a.speed = 3.0
+    a.x = 0.0
+    a.y = 100.0
+    a.z = 102.0
+    let b = src[1]
+    b.active = true
+    b.ai_mode = AI_MODE_CROSS_STRAIGHT
+    b.vehicle_type = 1
+    b.junction_idx = 0
+    b.cross_dir = 1.0
+    b.cross_s = 0.0
+    b.speed = 3.0
+    b.x = 0.0
+    b.y = 100.0
+    b.z = 102.0
+    let overlap: Vec<TrafficCar> = []
+    overlap.push(a)
+    overlap.push(b)
+    let _t1 = update_traffic(mut overlap, route, 400.0, bus, parked, tlights, stops, crosswalks, junctions, 1.0, 13.0, false, 0.1)
+    assert overlap[0].ai_mode == AI_MODE_CROSS_STRAIGHT
+    assert overlap[1].ai_mode == AI_MODE_CROSS_STRAIGHT
+
+    // Main car approaching a junction occupied by a side-merge car must slow down
+    let main_car = src[0]
+    main_car.active = true
+    main_car.ai_mode = AI_MODE_CRUISE
+    main_car.direction = 1
+    main_car.route_dist = 80.0
+    main_car.speed = 12.0
+    main_car.lane_offset = 2.0
+    main_car.target_lane = 2.0
+    main_car.x = 2.0
+    main_car.y = 100.0
+    main_car.z = 80.0
+    let merger = src[1]
+    merger.active = true
+    merger.ai_mode = AI_MODE_SIDE_MERGE_IN
+    merger.vehicle_type = 1
+    merger.junction_idx = 0
+    merger.cross_dir = 1.0
+    merger.cross_s = 0.0
+    merger.turn_t = 0.0
+    merger.speed = 5.0
+    merger.x = 0.0
+    merger.y = 100.0
+    merger.z = 100.0
+    let pair: Vec<TrafficCar> = []
+    pair.push(main_car)
+    pair.push(merger)
+    let _t2 = update_traffic(mut pair, route, 400.0, bus, parked, tlights, stops, crosswalks, junctions, 1.0, 13.0, false, 0.2)
+    assert pair[0].speed < 12.0
 }

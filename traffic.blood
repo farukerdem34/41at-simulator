@@ -161,13 +161,13 @@ pub fn target_traffic_count(time_hours: f64) -> u64 {
     let raw = time_hours % 24.0
     let h = if raw < 0.0 { raw + 24.0 } else { raw }
     if (h >= 7.0 && h < 10.0) || (h >= 16.5 && h < 20.5) {
-        72
+        48
     } else if h >= 10.0 && h < 16.5 {
-        50
+        34
     } else if h >= 20.5 && h < 23.5 {
-        36
+        24
     } else {
-        26
+        16
     }
 }
 
@@ -707,6 +707,101 @@ fn is_main_corridor_mode(mode: i32) -> bool {
     mode == AI_MODE_CRUISE || mode == AI_MODE_LANE_CHANGE || mode == AI_MODE_CURB_STOP || mode == AI_MODE_INCIDENT_HAZARD
 }
 
+/// True when a crossing/turning vehicle currently occupies the junction box.
+pub fn junction_box_occupied(j: TrafficJunction, cars: [TrafficCar], self_idx: u64) -> bool {
+    for k in 0..cars.len() {
+        if k == self_idx || !cars[k].active {
+            continue
+        }
+        let m = cars[k].ai_mode
+        if m != AI_MODE_CROSS_STRAIGHT && m != AI_MODE_SIDE_MERGE_IN && m != AI_MODE_MAIN_TURN_OUT {
+            continue
+        }
+        let dx = cars[k].x - j.x
+        let dz = cars[k].z - j.z
+        if dx * dx + dz * dz < 15.0 * 15.0 {
+            return true
+        }
+    }
+    false
+}
+
+/// True when no main-corridor traffic (cars or player bus) conflicts with a cross-street car.
+pub fn main_corridor_clear_for_cross(
+    j: TrafficJunction,
+    cars: [TrafficCar],
+    bus: BusState,
+    bus_rdist: f64,
+) -> bool {
+    for k in 0..cars.len() {
+        if !cars[k].active || !is_main_corridor_mode(cars[k].ai_mode) {
+            continue
+        }
+        let c = cars[k]
+        let dir_s: f64 = if c.direction >= 0 { 1.0 } else { -1.0 }
+        let gap = (j.route_dist - c.route_dist) * dir_s
+        if gap < 0.0 || gap > 55.0 {
+            continue
+        }
+        // A car queued/stopped well before the stop line will not enter the box
+        if c.speed < 1.2 && gap > 9.0 {
+            continue
+        }
+        let eta = gap / std.f64.max(4.0, c.speed)
+        if gap < 9.0 || eta < 5.0 {
+            return false
+        }
+    }
+    let bus_gap = j.route_dist - bus_rdist
+    if bus_gap > -6.0 && bus_gap < 32.0 {
+        if bus_gap < 9.0 || bus.speed > 1.2 {
+            return false
+        }
+    }
+    true
+}
+
+/// True when no curb-lane main-corridor traffic conflicts with a side-arm merge.
+pub fn main_corridor_clear_for_merge(
+    j: TrafficJunction,
+    cars: [TrafficCar],
+    bus: BusState,
+    bus_rdist: f64,
+    bus_lat: f64,
+) -> bool {
+    for k in 0..cars.len() {
+        if !cars[k].active || !is_main_corridor_mode(cars[k].ai_mode) {
+            continue
+        }
+        let c = cars[k]
+        if c.direction <= 0 {
+            continue
+        }
+        // Forward lanes are 2.0 (inner) and 4.8 (curb); only the curb band conflicts
+        if c.lane_offset < 3.4 && c.target_lane < 3.4 {
+            continue
+        }
+        let gap = j.route_dist - c.route_dist
+        if gap <= 0.0 || gap > 55.0 {
+            continue
+        }
+        if c.speed < 1.2 && gap > 9.0 {
+            continue
+        }
+        let eta = gap / std.f64.max(4.0, c.speed)
+        if gap < 9.0 || eta < 4.5 {
+            return false
+        }
+    }
+    let bus_gap = j.route_dist - bus_rdist
+    if bus_gap > -8.0 && bus_gap < 24.0 && bus_lat > 1.0 {
+        if bus_gap < 9.0 || bus.speed > 1.0 {
+            return false
+        }
+    }
+    true
+}
+
 fn find_leader_in_lane(
     cars: [TrafficCar],
     self_idx: u64,
@@ -774,7 +869,42 @@ fn find_leader_in_lane(
         }
     }
 
-    // 3. Parked cars ahead in right forward lane (directional projection)
+    // 3. Crossing/merging junction cars projected into this lane
+    let jpose = sample_route_at_dist(route, rd, self_hint)
+    let jrx = -jpose.fz
+    let jrz = jpose.fx
+    let jdir_s: f64 = if dir >= 0 { 1.0 } else { -1.0 }
+    for j in 0..cars.len() {
+        if j == self_idx || !cars[j].active {
+            continue
+        }
+        let other = cars[j]
+        let m = other.ai_mode
+        let conflicts = m == AI_MODE_CROSS_STRAIGHT
+            || m == AI_MODE_SIDE_MERGE_IN
+            || (m == AI_MODE_MAIN_TURN_OUT && dir > 0)
+        if !conflicts {
+            continue
+        }
+        let odx = other.x - jpose.x
+        let odz = other.z - jpose.z
+        let fwd = (odx * jpose.fx + odz * jpose.fz) * jdir_s
+        if fwd > 0.0 && fwd < 45.0 {
+            let lat = odx * jrx + odz * jrz
+            if std.f64.abs(lat - lane) < 2.4 {
+                let bumper_gap = std.f64.max(0.1, fwd - self_half_l - 2.2)
+                if bumper_gap < best.gap {
+                    best.gap = bumper_gap
+                    best.speed = 0.0
+                    best.is_bus = false
+                    best.is_stopped_obs = true
+                    best.has_leader = true
+                }
+            }
+        }
+    }
+
+    // 4. Parked cars ahead in right forward lane (directional projection)
     if dir > 0 && lane > 3.2 {
         let pose = sample_route_at_dist(route, rd, self_hint)
         let rx = -pose.fz
@@ -1017,7 +1147,7 @@ fn try_spawn_junction_car(
             j_count += 1
         }
     }
-    if j_count >= 10 {
+    if j_count >= 4 {
         return false
     }
 
@@ -1127,7 +1257,7 @@ fn recycle_car_to_window(
     sim_time: f64,
     prefer_ahead: bool,
 ) {
-    if (car_idx % 7) == 0 && try_spawn_junction_car(mut c, car_idx, junctions, bus, bus_rdist, cars, sim_time) {
+    if (car_idx % 11) == 0 && try_spawn_junction_car(mut c, car_idx, junctions, bus, bus_rdist, cars, sim_time) {
         return
     }
 
@@ -1190,6 +1320,7 @@ fn step_junction_car(
     total_len: f64,
     bus: BusState,
     bus_rdist: f64,
+    bus_lat: f64,
     cars: [TrafficCar],
     parked: [ParkedCar],
     tlights: [TrafficLight],
@@ -1225,6 +1356,19 @@ fn step_junction_car(
                             accel = sig_a
                         }
                     }
+                }
+            }
+        }
+
+        // Unsignalized junctions: cross traffic yields to approaching main-corridor traffic
+        if !j.has_signal {
+            let stop_s = -c.cross_dir * 9.5
+            let gap = (stop_s - c.cross_s) * c.cross_dir - hl
+            if gap > -0.5 && gap < 28.0 && !main_corridor_clear_for_cross(j, cars, bus, bus_rdist) {
+                let eff_g = std.f64.max(0.2, gap)
+                let sig_a = compute_idm_accel(c.speed, v_des, eff_g, c.speed, 1.4, 0.9, dp.a_max, dp.b_comf)
+                if sig_a < accel {
+                    accel = sig_a
                 }
             }
         }
@@ -1292,23 +1436,8 @@ fn step_junction_car(
             }
             let gap_ok = green_ok
             if gap_ok && dist_to_stop <= 1.2 {
-                // Check main corridor lane 4.8 gap acceptance
-                let main_clear = true
-                if std.f64.abs(bus_rdist - j.route_dist) < 22.0 {
-                    main_clear = false
-                }
-                for k in 0..cars.len() {
-                    if k == car_idx || !cars[k].active || !is_main_corridor_mode(cars[k].ai_mode) {
-                        continue
-                    }
-                    if cars[k].direction > 0 && cars[k].lane_offset > 0.5 {
-                        let d_j = cars[k].route_dist - j.route_dist
-                        if d_j > -24.0 && d_j < 24.0 {
-                            main_clear = false
-                            break
-                        }
-                    }
-                }
+                // Check main corridor curb lane gap acceptance
+                let main_clear = main_corridor_clear_for_merge(j, cars, bus, bus_rdist, bus_lat)
                 if main_clear {
                     c.turn_t = 0.001
                 } else {
@@ -1478,7 +1607,11 @@ fn resolve_npc_npc_collisions(mut cars: Vec<TrafficCar>, route: [RoutePoint]) {
                 b.speed = std.f64.min(b.speed, 1.5)
                 a.braking = true
                 b.braking = true
-                if col.depth > 0.16 && a.ai_mode != AI_MODE_CURB_STOP && b.ai_mode != AI_MODE_CURB_STOP {
+                if col.depth > 0.16
+                    && is_main_corridor_mode(a.ai_mode)
+                    && is_main_corridor_mode(b.ai_mode)
+                    && a.ai_mode != AI_MODE_CURB_STOP
+                    && b.ai_mode != AI_MODE_CURB_STOP {
                     a.ai_mode = AI_MODE_INCIDENT_HAZARD
                     b.ai_mode = AI_MODE_INCIDENT_HAZARD
                     a.mode_timer = 2.2
@@ -1593,7 +1726,7 @@ pub fn update_traffic(
         }
 
         if !is_main_corridor_mode(c.ai_mode) {
-            step_junction_car(mut c, i, route, total_len, bus, bus_rdist, cars, parked, tlights, junctions, sim_time, dt)
+            step_junction_car(mut c, i, route, total_len, bus, bus_rdist, bus_lat, cars, parked, tlights, junctions, sim_time, dt)
             cars[i] = c
             continue
         }
@@ -1661,10 +1794,10 @@ pub fn update_traffic(
         if (c.vehicle_type == 0 || c.vehicle_type == 2) && c.direction > 0 && c.lane_offset > 3.6 && c.ai_mode == AI_MODE_CRUISE && c.lane_cooldown <= 0.0 && c.speed > 5.0 {
             let tick_bucket = std.f64.floor(sim_time * 0.5).to_i64()
             let dist_bucket = std.f64.floor(c.route_dist / 120.0).to_i64()
-            if ((tick_bucket + i.to_i64() * 37) % 197) == 0 && ((dist_bucket + i.to_i64()) % 3) == 0 {
+            if ((tick_bucket + i.to_i64() * 37) % 401) == 0 && ((dist_bucket + i.to_i64()) % 3) == 0 {
                 if !near_stop_light_or_junction(c.route_dist, stops, tlights, junctions, bus_rdist) {
                     c.ai_mode = AI_MODE_CURB_STOP
-                    c.mode_timer = 7.0 + (i % 4).to_f64()
+                    c.mode_timer = 4.0 + (i % 4).to_f64()
                     c.hazard = true
                     cars[i] = c
                     continue
@@ -1682,7 +1815,18 @@ pub fn update_traffic(
                 let g_j = j.route_dist - c.route_dist
                 if g_j > 11.0 && g_j < 19.0 {
                     let j_ok = !j.has_signal || j.tlight_idx >= tlights.len() || traffic_light_phase(tlights[j.tlight_idx], sim_time) == 0
-                    if j_ok && ((i + ji) % 7) == 0 {
+                    let junction_busy = for k in 0..cars.len() {
+                        if k == i || !cars[k].active {
+                            continue
+                        }
+                        let km = cars[k].ai_mode
+                        if (km == AI_MODE_CROSS_STRAIGHT || km == AI_MODE_SIDE_MERGE_IN || km == AI_MODE_MAIN_TURN_OUT) && cars[k].junction_idx == ji {
+                            break true
+                        }
+                    } else {
+                        false
+                    }
+                    if j_ok && !junction_busy && ((i + ji) % 7) == 0 {
                         c.ai_mode = AI_MODE_MAIN_TURN_OUT
                         c.junction_idx = ji
                         c.turn_t = 0.0
@@ -1693,7 +1837,7 @@ pub fn update_traffic(
                 }
             }
             if c.ai_mode == AI_MODE_MAIN_TURN_OUT {
-                step_junction_car(mut c, i, route, total_len, bus, bus_rdist, cars, parked, tlights, junctions, sim_time, dt)
+                step_junction_car(mut c, i, route, total_len, bus, bus_rdist, bus_lat, cars, parked, tlights, junctions, sim_time, dt)
                 cars[i] = c
                 continue
             }
@@ -1737,6 +1881,23 @@ pub fn update_traffic(
                 }
             },
             .None => (),
+        }
+
+        // Yield before a junction box occupied by crossing/turning traffic
+        let dir_s_j: f64 = if c.direction >= 0 { 1.0 } else { -1.0 }
+        for ji in 0..junctions.len() {
+            let j = junctions[ji]
+            let approach = (j.route_dist - c.route_dist) * dir_s_j
+            if approach > 3.0 && approach < 46.0 {
+                if junction_box_occupied(j, cars, i) {
+                    let line_gap = std.f64.max(0.2, approach - hl - 4.0)
+                    let box_acc = compute_idm_accel(c.speed, v_des, line_gap, c.speed, 1.4, 0.9, dp.a_max, dp.b_comf)
+                    if box_acc < accel {
+                        accel = box_acc
+                    }
+                    break
+                }
+            }
         }
 
         // Istanbul Bus Exit-Signal Yield: bus in right bay signaling left to merge
