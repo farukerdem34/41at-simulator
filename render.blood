@@ -21,15 +21,15 @@ pub fn update_camera(
             cam.look_pitch += (0.0 - cam.look_pitch) * ret
         }
         cam.look_yaw = std.f64.clamp(cam.look_yaw, -1.55, 1.55)
-        cam.look_pitch = std.f64.clamp(cam.look_pitch, -0.45, 0.35)
+        cam.look_pitch = std.f64.clamp(cam.look_pitch, -0.45, 0.45)
 
         let total_pitch = bus.pitch + bus.pitch_dyn
         let sin_y = std.f64.sin(bus.yaw)
         let cos_y = std.f64.cos(bus.yaw)
-        // Driver eye local offset: (+0.76m left, 2.24m + susp_y up, 4.42m forward)
+        // Driver eye local offset: (+0.76m left, 2.18m + susp_y up, 4.35m forward)
         let lx: f64 = 0.76
-        let ly: f64 = 2.24 + bus.susp_y
-        let lz: f64 = 4.42
+        let ly: f64 = 2.18 + bus.susp_y
+        let lz: f64 = 4.35
 
         // Apply pitch around local X then yaw around Y
         let py_p = ly * std.f64.cos(total_pitch) + lz * std.f64.sin(total_pitch)
@@ -39,8 +39,9 @@ pub fn update_camera(
         cam.py = bus.y + py_p
         cam.pz = bus.z - lx * sin_y + pz_p * cos_y
 
+        let base_pitch: f64 = -0.10
         let view_yaw = bus.yaw + cam.look_yaw
-        let view_pitch = total_pitch + cam.look_pitch
+        let view_pitch = total_pitch + base_pitch + cam.look_pitch
         let cp = std.f64.cos(view_pitch)
         let fwd_x = std.f64.sin(view_yaw) * cp
         let fwd_y = std.f64.sin(view_pitch)
@@ -290,7 +291,7 @@ pub fn render_world_scene(
     let ux = -rx * sin_r
     let uy = cos_r
     let uz = -rz * sin_r
-    let fovy: f32 = if cam.first_person { 64.0 } else { 55.0 }
+    let fovy: f32 = if cam.first_person { 72.0 } else { 55.0 }
 
     Rl.begin_mode3d_up(
         cam.px.to_f32(),

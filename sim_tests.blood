@@ -198,6 +198,7 @@ test "first person camera sits inside front-left cockpit and looks ahead" {
     assert cam.py > 52.1 && cam.py < 52.4
     assert cam.pz > 24.3 && cam.pz < 24.6
     assert cam.tz > cam.pz + 20.0
+    assert cam.ty < cam.py
 }
 
 test "city props generation and traffic light phase cycle" {
