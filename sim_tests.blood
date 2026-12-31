@@ -305,8 +305,11 @@ test "bidirectional traffic stops for red lights and detects collisions" {
             phase_offset: 0.0,
         },
     ]
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = []
     let bus = make_bus_state(2.4, 100.0, 0.0, 0.0)
-    let cars = init_traffic(route, 500.0, bus, parked)
+    let cars = init_traffic(route, 500.0, bus, parked, 17.2)
     assert cars.len() > 10
 
     // No AI car spawns inside or near the bus (>= 40m clearance)
@@ -318,15 +321,18 @@ test "bidirectional traffic stops for red lights and detects collisions" {
 
     // Place car 0 right before the red traffic light (t=20 -> phase 2 = red)
     let c0 = cars[0]
+    c0.active = true
+    c0.ai_mode = AI_MODE_CRUISE
     c0.direction = 1
     c0.route_dist = 48.0
     c0.lane_offset = 2.0
+    c0.target_lane = 2.0
     c0.speed = 10.0
     c0.x = 2.0
     c0.z = 48.0
     cars[0] = c0
     let prev_v = cars[0].speed
-    update_traffic(mut cars, route, 500.0, bus, parked, tlights, 20.0, false, 0.4)
+    let _tev = update_traffic(mut cars, route, 500.0, bus, parked, tlights, stops, crosswalks, junctions, 20.0, 17.2, false, 0.4)
     assert cars[0].speed < prev_v
     assert cars[0].braking
 
