@@ -256,8 +256,9 @@ fn sync_car_world_pose(mut car: TrafficCar, route: [RoutePoint]) {
 
     let vx = dir_fx * car.speed + rx * car.lat_vel
     let vz = dir_fz * car.speed + rz * car.lat_vel
-    let vmag = std.f64.hypot(vx, vz)
-    if vmag > 0.35 && std.f64.abs(car.lat_vel) > 0.04 {
+    // Only lean the heading when actually rolling forward; a stopped car with
+    // residual lateral velocity must stay aligned with the road, not turn 90deg.
+    if car.speed > 1.0 && std.f64.abs(car.lat_vel) > 0.04 {
         car.yaw_deg = std.f64.atan2(vx, vz) * 180.0 / std.f64.PI
     } else {
         car.yaw_deg = std.f64.atan2(dir_fx, dir_fz) * 180.0 / std.f64.PI
@@ -449,7 +450,57 @@ pub fn build_traffic_junctions(
     out
 }
 
+fn is_main_corridor_mode(mode: i32) -> bool {
+    mode == AI_MODE_CRUISE || mode == AI_MODE_LANE_CHANGE || mode == AI_MODE_CURB_STOP || mode == AI_MODE_INCIDENT_HAZARD
+}
+
+fn is_junction_mode(mode: i32) -> bool {
+    mode == AI_MODE_CROSS_STRAIGHT || mode == AI_MODE_SIDE_MERGE_IN || mode == AI_MODE_MAIN_TURN_OUT
+}
+
+/// Snaps a lateral offset to the allowed carriageway band for the travel direction.
+fn clamp_lane_for_dir(dir: i32, lane: f64) -> f64 {
+    if dir >= 0 {
+        std.f64.clamp(lane, 1.4, 5.3)
+    } else {
+        std.f64.clamp(lane, -5.4, -1.4)
+    }
+}
+
+/// Nearest regular lane for a travel direction (forward: 2.0/4.8, oncoming: -2.2/-5.0).
+pub fn nearest_corridor_lane(dir: i32, lane: f64) -> f64 {
+    if dir >= 0 {
+        if std.f64.abs(lane - 2.0) <= std.f64.abs(lane - 4.8) { 2.0 } else { 4.8 }
+    } else {
+        if std.f64.abs(lane + 5.0) <= std.f64.abs(lane + 2.2) { -5.0 } else { -2.2 }
+    }
+}
+
+fn reset_car_to_cruise(mut c: TrafficCar, lane: f64, speed: f64) {
+    c.ai_mode = AI_MODE_CRUISE
+    c.base_lane = lane
+    c.lane_offset = lane
+    c.target_lane = lane
+    c.direction = if lane >= 0.0 { 1 } else { -1 }
+    c.lat_vel = 0.0
+    c.steer_deg = 0.0
+    c.pitch_dyn_deg = 0.0
+    c.hazard = false
+    c.left_blinker = false
+    c.right_blinker = false
+    c.flash_timer = 0.0
+    c.signal_pre_timer = 0.0
+    c.mode_timer = 0.0
+    c.stuck_timer = 0.0
+    c.junction_idx = 0
+    c.cross_s = 0.0
+    c.cross_dir = 1.0
+    c.turn_t = 0.0
+    c.speed = speed
+}
+
 fn is_spawn_clear(
+    rd: f64,
     px: f64,
     pz: f64,
     lane: f64,
@@ -463,7 +514,7 @@ fn is_spawn_clear(
     if bdx * bdx + bdz * bdz < 42.0 * 42.0 {
         return false
     }
-
+    let lane_dir = if lane >= 0.0 { 1 } else { -1 }
     for j in 0..cars.len() {
         if j == skip_idx {
             continue
@@ -475,12 +526,36 @@ fn is_spawn_clear(
         let cdx = px - other.x
         let cdz = pz - other.z
         let d2 = cdx * cdx + cdz * cdz
-        let min_d = if std.f64.abs(other.lane_offset - lane) < 1.8 { 15.0 } else { 5.8 }
-        if d2 < min_d * min_d {
-            return false
+        if d2 > 90.0 * 90.0 {
+            continue
+        }
+        if is_main_corridor_mode(other.ai_mode) && other.direction == lane_dir {
+            let lane_diff_a = std.f64.abs(other.lane_offset - lane)
+            let lane_diff_b = std.f64.abs(other.target_lane - lane)
+            let lane_diff = std.f64.min(lane_diff_a, lane_diff_b)
+            if lane_diff < 2.3 {
+                if std.f64.abs(other.route_dist - rd) < 14.0 {
+                    return false
+                }
+            } else if lane_diff < 4.6 {
+                if std.f64.abs(other.route_dist - rd) < 9.5 {
+                    return false
+                }
+            } else if d2 < 8.0 * 8.0 {
+                return false
+            }
+        } else if is_main_corridor_mode(other.ai_mode) {
+            // Opposite carriageway: only avoid a world-space overlap near the point
+            if d2 < 7.0 * 7.0 {
+                return false
+            }
+        } else {
+            // Junction-mode traffic may cross anywhere; keep a wider berth
+            if d2 < 14.0 * 14.0 {
+                return false
+            }
         }
     }
-
     for p_i in 0..parked.len() {
         let pc = parked[p_i]
         let pdx = px - pc.x
@@ -504,7 +579,7 @@ fn find_clear_route_dist(
     skip_idx: u64,
     parked: [ParkedCar],
 ) -> Option<f64> {
-    for k in 0..16 {
+    for k in 0..24 {
         let rd = start_rd + k.to_f64() * step_rd
         if rd < 12.0 || rd > total_len - 12.0 {
             continue
@@ -514,7 +589,7 @@ fn find_clear_route_dist(
         let rz = pose.fx
         let px = pose.x + rx * lane
         let pz = pose.z + rz * lane
-        if is_spawn_clear(px, pz, lane, bus, cars, skip_idx, parked) {
+        if is_spawn_clear(rd, px, pz, lane, bus, cars, skip_idx, parked) {
             return .Some(rd)
         }
     }
@@ -526,14 +601,12 @@ fn choose_driver_style(vtype: i32, idx: u64) -> i32 {
         if (idx % 4) == 0 { DRIVER_NORMAL } else { DRIVER_AGGRESSIVE }
     } else if vtype == 3 || vtype == 4 {
         if (idx % 5) == 0 { DRIVER_NORMAL } else { DRIVER_CAUTIOUS }
+    } else if (idx % 5) == 0 {
+        DRIVER_AGGRESSIVE
+    } else if (idx % 5) == 4 {
+        DRIVER_CAUTIOUS
     } else {
-        if (idx % 5) == 0 {
-            DRIVER_AGGRESSIVE
-        } else if (idx % 5) == 4 {
-            DRIVER_CAUTIOUS
-        } else {
-            DRIVER_NORMAL
-        }
+        DRIVER_NORMAL
     }
 }
 
@@ -552,7 +625,7 @@ pub fn init_traffic(
     let count = TRAFFIC_POOL_SIZE
     let initial_active = target_traffic_count(time_hours)
     let min_span = std.f64.max(12.0, bus.route_dist - 150.0)
-    let max_span = std.f64.min(total_len - 12.0, min_span + 480.0)
+    let max_span = std.f64.min(total_len - 12.0, min_span + 520.0)
     let span = std.f64.max(40.0, max_span - min_span)
 
     for i in 0..count {
@@ -652,29 +725,22 @@ pub fn clear_traffic_near_bus(
         let dx = c.x - bus.x
         let dz = c.z - bus.z
         if dx * dx + dz * dz < 45.0 * 45.0 {
-            let ahead_cand = bus.route_dist + 80.0 + (i % 7).to_f64() * 24.0
-            let found = find_clear_route_dist(route, total_len, ahead_cand, 22.0, c.base_lane, bus, cars, i, parked)
+            let lane = c.base_lane
+            let ahead_cand = bus.route_dist + 85.0 + (i % 7).to_f64() * 24.0
+            let found = find_clear_route_dist(route, total_len, ahead_cand, 20.0, lane, bus, cars, i, parked)
             let new_rd = match found {
                 .Some(v) => v,
                 .None => {
-                    let back_cand = bus.route_dist - 80.0 - (i % 5).to_f64() * 22.0
-                    match find_clear_route_dist(route, total_len, back_cand, -22.0, c.base_lane, bus, cars, i, parked) {
+                    let back_cand = bus.route_dist - 85.0 - (i % 5).to_f64() * 22.0
+                    match find_clear_route_dist(route, total_len, back_cand, -20.0, lane, bus, cars, i, parked) {
                         .Some(v2) => v2,
-                        .None => c.route_dist,
+                        .None => std.f64.clamp(bus.route_dist + 90.0 + (i % 6).to_f64() * 18.0, 15.0, total_len - 15.0),
                     }
                 },
             }
+            let speed = c.target_speed
+            reset_car_to_cruise(mut c, lane, speed)
             c.route_dist = new_rd
-            c.lane_offset = c.base_lane
-            c.target_lane = c.base_lane
-            c.ai_mode = AI_MODE_CRUISE
-            c.lat_vel = 0.0
-            c.steer_deg = 0.0
-            c.hazard = false
-            c.left_blinker = false
-            c.right_blinker = false
-            c.stuck_timer = 0.0
-            c.speed = c.target_speed
             sync_car_world_pose(mut c, route)
             cars[i] = c
         }
@@ -703,30 +769,26 @@ fn estimate_curve_speed_cap(
     }
 }
 
-fn is_main_corridor_mode(mode: i32) -> bool {
-    mode == AI_MODE_CRUISE || mode == AI_MODE_LANE_CHANGE || mode == AI_MODE_CURB_STOP || mode == AI_MODE_INCIDENT_HAZARD
-}
-
-/// True when a crossing/turning vehicle currently occupies the junction box.
+/// True only when a crossing/turning vehicle is actually inside the junction box.
+/// Vehicles waiting at their stop line (about 9-12 m out) do not count.
 pub fn junction_box_occupied(j: TrafficJunction, cars: [TrafficCar], self_idx: u64) -> bool {
     for k in 0..cars.len() {
         if k == self_idx || !cars[k].active {
             continue
         }
-        let m = cars[k].ai_mode
-        if m != AI_MODE_CROSS_STRAIGHT && m != AI_MODE_SIDE_MERGE_IN && m != AI_MODE_MAIN_TURN_OUT {
+        if !is_junction_mode(cars[k].ai_mode) {
             continue
         }
         let dx = cars[k].x - j.x
         let dz = cars[k].z - j.z
-        if dx * dx + dz * dz < 15.0 * 15.0 {
+        if dx * dx + dz * dz < 8.0 * 8.0 {
             return true
         }
     }
     false
 }
 
-/// True when no main-corridor traffic (cars or player bus) conflicts with a cross-street car.
+/// Strict main-road priority: cross traffic enters only after a safe gap.
 pub fn main_corridor_clear_for_cross(
     j: TrafficJunction,
     cars: [TrafficCar],
@@ -740,28 +802,31 @@ pub fn main_corridor_clear_for_cross(
         let c = cars[k]
         let dir_s: f64 = if c.direction >= 0 { 1.0 } else { -1.0 }
         let gap = (j.route_dist - c.route_dist) * dir_s
-        if gap < 0.0 || gap > 55.0 {
+        if gap < 0.0 || gap > 65.0 {
             continue
         }
-        // A car queued/stopped well before the stop line will not enter the box
-        if c.speed < 1.2 && gap > 9.0 {
+        // Cars already stopped/yielding upstream cannot reach the box
+        if c.speed < 1.5 && gap > 10.0 {
             continue
         }
         let eta = gap / std.f64.max(4.0, c.speed)
-        if gap < 9.0 || eta < 5.0 {
+        if gap < 12.0 || eta < 4.5 {
             return false
         }
     }
     let bus_gap = j.route_dist - bus_rdist
-    if bus_gap > -6.0 && bus_gap < 32.0 {
-        if bus_gap < 9.0 || bus.speed > 1.2 {
+    if bus_gap > -10.0 && bus_gap < 42.0 {
+        if bus_gap < 14.0 {
+            return false
+        }
+        if bus.speed > 1.5 && bus_gap / std.f64.max(4.0, bus.speed) < 4.5 {
             return false
         }
     }
     true
 }
 
-/// True when no curb-lane main-corridor traffic conflicts with a side-arm merge.
+/// Same priority rule for a side-arm merge into the curb-side forward lane.
 pub fn main_corridor_clear_for_merge(
     j: TrafficJunction,
     cars: [TrafficCar],
@@ -782,20 +847,23 @@ pub fn main_corridor_clear_for_merge(
             continue
         }
         let gap = j.route_dist - c.route_dist
-        if gap <= 0.0 || gap > 55.0 {
+        if gap <= 0.0 || gap > 65.0 {
             continue
         }
-        if c.speed < 1.2 && gap > 9.0 {
+        if c.speed < 1.5 && gap > 10.0 {
             continue
         }
         let eta = gap / std.f64.max(4.0, c.speed)
-        if gap < 9.0 || eta < 4.5 {
+        if gap < 12.0 || eta < 4.5 {
             return false
         }
     }
     let bus_gap = j.route_dist - bus_rdist
-    if bus_gap > -8.0 && bus_gap < 24.0 && bus_lat > 1.0 {
-        if bus_gap < 9.0 || bus.speed > 1.0 {
+    if bus_gap > -10.0 && bus_gap < 34.0 && bus_lat > 2.0 {
+        if bus_gap < 14.0 {
+            return false
+        }
+        if bus.speed > 1.5 && bus_gap / std.f64.max(4.0, bus.speed) < 4.5 {
             return false
         }
     }
@@ -825,7 +893,7 @@ fn find_leader_in_lane(
     }
     let dir_s: f64 = if dir >= 0 { 1.0 } else { -1.0 }
 
-    // 1. Other active main-corridor NPCs in this lane
+    // 1. Same-direction main-corridor cars in this lane (or merging into it)
     for j in 0..cars.len() {
         if j == self_idx {
             continue
@@ -837,11 +905,11 @@ fn find_leader_in_lane(
         if other.direction != dir {
             continue
         }
-        if std.f64.abs(other.lane_offset - lane) > 2.10 && std.f64.abs(other.target_lane - lane) > 1.95 {
+        if std.f64.abs(other.lane_offset - lane) > 2.10 && std.f64.abs(other.target_lane - lane) > 2.00 {
             continue
         }
         let raw_gap = (other.route_dist - rd) * dir_s
-        if raw_gap > 0.0 && raw_gap < 75.0 {
+        if raw_gap > 0.0 && raw_gap < 80.0 {
             let other_hl = vehicle_half_l(other.vehicle_type)
             let bumper_gap = std.f64.max(0.1, raw_gap - self_half_l - other_hl)
             if bumper_gap < best.gap {
@@ -854,10 +922,44 @@ fn find_leader_in_lane(
         }
     }
 
-    // 2. Player bus (only when bus is in same corridor direction & lane band)
+    // 2. Junction-mode cars projected into this lane (already in the box)
+    let pose = sample_route_at_dist(route, rd, self_hint)
+    let rx = -pose.fz
+    let rz = pose.fx
+    for j in 0..cars.len() {
+        if j == self_idx {
+            continue
+        }
+        let other = cars[j]
+        if !other.active || !is_junction_mode(other.ai_mode) {
+            continue
+        }
+        if other.ai_mode == AI_MODE_MAIN_TURN_OUT && dir < 0 {
+            continue
+        }
+        let odx = other.x - pose.x
+        let odz = other.z - pose.z
+        let fwd = (odx * pose.fx + odz * pose.fz) * dir_s
+        if fwd <= 0.0 || fwd > 42.0 {
+            continue
+        }
+        let lat = odx * rx + odz * rz
+        if std.f64.abs(lat - lane) < 2.4 {
+            let bumper_gap = std.f64.max(0.1, fwd - self_half_l - vehicle_half_l(other.vehicle_type))
+            if bumper_gap < best.gap {
+                best.gap = bumper_gap
+                best.speed = 0.0
+                best.is_bus = false
+                best.is_stopped_obs = true
+                best.has_leader = true
+            }
+        }
+    }
+
+    // 3. Player bus (only forward corridor, same lane band)
     if dir > 0 && std.f64.abs(bus_lat - lane) < 2.15 {
         let raw_bus_gap = bus_rdist - rd
-        if raw_bus_gap > 0.0 && raw_bus_gap < 75.0 {
+        if raw_bus_gap > 0.0 && raw_bus_gap < 80.0 {
             let bumper_gap = std.f64.max(0.1, raw_bus_gap - self_half_l - 5.65)
             if bumper_gap < best.gap {
                 best.gap = bumper_gap
@@ -869,46 +971,8 @@ fn find_leader_in_lane(
         }
     }
 
-    // 3. Crossing/merging junction cars projected into this lane
-    let jpose = sample_route_at_dist(route, rd, self_hint)
-    let jrx = -jpose.fz
-    let jrz = jpose.fx
-    let jdir_s: f64 = if dir >= 0 { 1.0 } else { -1.0 }
-    for j in 0..cars.len() {
-        if j == self_idx || !cars[j].active {
-            continue
-        }
-        let other = cars[j]
-        let m = other.ai_mode
-        let conflicts = m == AI_MODE_CROSS_STRAIGHT
-            || m == AI_MODE_SIDE_MERGE_IN
-            || (m == AI_MODE_MAIN_TURN_OUT && dir > 0)
-        if !conflicts {
-            continue
-        }
-        let odx = other.x - jpose.x
-        let odz = other.z - jpose.z
-        let fwd = (odx * jpose.fx + odz * jpose.fz) * jdir_s
-        if fwd > 0.0 && fwd < 45.0 {
-            let lat = odx * jrx + odz * jrz
-            if std.f64.abs(lat - lane) < 2.4 {
-                let bumper_gap = std.f64.max(0.1, fwd - self_half_l - 2.2)
-                if bumper_gap < best.gap {
-                    best.gap = bumper_gap
-                    best.speed = 0.0
-                    best.is_bus = false
-                    best.is_stopped_obs = true
-                    best.has_leader = true
-                }
-            }
-        }
-    }
-
     // 4. Parked cars ahead in right forward lane (directional projection)
     if dir > 0 && lane > 3.2 {
-        let pose = sample_route_at_dist(route, rd, self_hint)
-        let rx = -pose.fz
-        let rz = pose.fx
         for p_i in 0..parked.len() {
             let pc = parked[p_i]
             let dx = pc.x - pose.x
@@ -954,13 +1018,24 @@ fn is_target_lane_safe_for_change(
     let front_speed: f64 = self_speed
     let has_front = false
 
-    // Check nearby NPCs in candidate lane (both front and rear)
     for j in 0..cars.len() {
         if j == self_idx {
             continue
         }
         let other = cars[j]
-        if !other.active || !is_main_corridor_mode(other.ai_mode) {
+        if !other.active {
+            continue
+        }
+        if !is_main_corridor_mode(other.ai_mode) {
+            // Junction-mode traffic inside the conflict zone: stay in lane
+            let pose = sample_route_at_dist(route, rd, self_hint)
+            let odx = other.x - pose.x
+            let odz = other.z - pose.z
+            let fwd = (odx * pose.fx + odz * pose.fz) * dir_s
+            let lat = odx * (-pose.fz) + odz * pose.fx
+            if fwd > -6.0 && fwd < 26.0 && std.f64.abs(lat - cand_lane) < 2.6 {
+                return (false, 0.0, 0.0)
+            }
             continue
         }
         if other.direction != dir {
@@ -973,7 +1048,7 @@ fn is_target_lane_safe_for_change(
         let sum_hl = self_half_l + vehicle_half_l(other.vehicle_type)
         if signed_d >= 0.0 {
             let fg = signed_d - sum_hl
-            if fg < 4.5 + self_speed * 0.35 {
+            if fg < 6.0 + self_speed * 0.55 {
                 return (false, 0.0, 0.0)
             }
             if fg < min_front_gap {
@@ -983,20 +1058,19 @@ fn is_target_lane_safe_for_change(
             }
         } else {
             let rg = -signed_d - sum_hl
-            let req_rear = 4.5 + std.f64.max(0.0, other.speed - self_speed) * (1.2 + dp.politeness * 1.1)
+            let req_rear = 6.0 + std.f64.max(0.0, other.speed - self_speed) * (1.6 + dp.politeness * 1.0)
             if rg < req_rear {
                 return (false, 0.0, 0.0)
             }
         }
     }
 
-    // Check player bus in candidate lane
     if dir > 0 && std.f64.abs(bus_lat - cand_lane) < 2.25 {
         let signed_bus = bus_rdist - rd
         let sum_hl = self_half_l + 5.65
         if signed_bus >= 0.0 {
             let fg = signed_bus - sum_hl
-            if fg < 5.5 + self_speed * 0.35 {
+            if fg < 7.0 + self_speed * 0.55 {
                 return (false, 0.0, 0.0)
             }
             if fg < min_front_gap {
@@ -1006,14 +1080,13 @@ fn is_target_lane_safe_for_change(
             }
         } else {
             let rg = -signed_bus - sum_hl
-            let req_rear = 6.0 + std.f64.max(0.0, bus_speed - self_speed) * 1.6
+            let req_rear = 7.0 + std.f64.max(0.0, bus_speed - self_speed) * 1.8
             if rg < req_rear {
                 return (false, 0.0, 0.0)
             }
         }
     }
 
-    // Do not change into a parked car right ahead
     if dir > 0 && cand_lane > 3.2 {
         let pose = sample_route_at_dist(route, rd, self_hint)
         let rx = -pose.fz
@@ -1023,7 +1096,7 @@ fn is_target_lane_safe_for_change(
             let dx = pc.x - pose.x
             let dz = pc.z - pose.z
             let fwd = dx * pose.fx + dz * pose.fz
-            if fwd > -3.0 && fwd < 24.0 {
+            if fwd > -3.0 && fwd < 26.0 {
                 let lat = dx * rx + dz * rz
                 if std.f64.abs(lat - cand_lane) < 2.05 {
                     return (false, 0.0, 0.0)
@@ -1045,14 +1118,12 @@ fn find_stop_line_ahead(
     sim_time: f64,
     route: [RoutePoint],
 ) -> Option<f64> {
-    if dir <= 0 {
-        return .None
-    }
+    let dir_s: f64 = if dir >= 0 { 1.0 } else { -1.0 }
     let best_gap: f64 = 1.0e6
     let found = false
     for tl_i in 0..tlights.len() {
         let tl = tlights[tl_i]
-        let raw_gap = tl.route_dist - rd
+        let raw_gap = (tl.route_dist - rd) * dir_s
         if raw_gap <= 0.5 || raw_gap > 56.0 {
             continue
         }
@@ -1060,9 +1131,7 @@ fn find_stop_line_ahead(
         if phase == 0 {
             continue
         }
-
-        // Check for upstream crosswalk near this traffic light
-        let stop_rdist = tl.route_dist - 4.5
+        let stop_rdist = tl.route_dist - dir_s * 4.5
         let pose = sample_route_at_dist(route, tl.route_dist, 0)
         for cw_i in 0..crosswalks.len() {
             let cw = crosswalks[cw_i]
@@ -1071,20 +1140,21 @@ fn find_stop_line_ahead(
             if dx * dx + dz * dz < 22.0 * 22.0 {
                 let proj = dx * pose.fx + dz * pose.fz
                 if proj < 1.0 && proj > -16.0 {
-                    let cw_stop = tl.route_dist + proj - 2.6
-                    if cw_stop < stop_rdist {
+                    let cw_rd = tl.route_dist + proj
+                    let cw_stop = cw_rd - dir_s * 2.6
+                    let cw_gap = (cw_stop - rd) * dir_s
+                    let tl_gap = (stop_rdist - rd) * dir_s
+                    if cw_gap > -1.0 && cw_gap < tl_gap {
                         stop_rdist = cw_stop
                     }
                 }
             }
         }
-
-        let gap_to_line = stop_rdist - rd
-        if gap_to_line < -1.0 {
+        let gap = (stop_rdist - rd) * dir_s
+        if gap < -1.0 {
             continue
         }
-        let eff_gap = std.f64.max(0.2, gap_to_line)
-        // Yellow-light dilemma zone: pass if hard braking (>5.5 m/s^2) would be required
+        let eff_gap = std.f64.max(0.2, gap)
         if phase == 1 {
             let need_dec = (speed * speed) / (2.0 * eff_gap)
             if need_dec > 5.5 {
@@ -1139,15 +1209,13 @@ fn try_spawn_junction_car(
     if junctions.len() == 0 {
         return false
     }
-    // Count current junction-mode cars
     let j_count: u64 = 0
     for k in 0..cars.len() {
-        let m = cars[k].ai_mode
-        if cars[k].active && (m == AI_MODE_CROSS_STRAIGHT || m == AI_MODE_SIDE_MERGE_IN || m == AI_MODE_MAIN_TURN_OUT) {
+        if cars[k].active && is_junction_mode(cars[k].ai_mode) {
             j_count += 1
         }
     }
-    if j_count >= 4 {
+    if j_count >= 3 {
         return false
     }
 
@@ -1155,12 +1223,23 @@ fn try_spawn_junction_car(
     for off in 0..junctions.len() {
         let ji = (seed + off) % junctions.len()
         let j = junctions[ji]
-        if j.route_dist < bus_rdist - 60.0 || j.route_dist > bus_rdist + 210.0 {
+        if j.route_dist < bus_rdist - 70.0 || j.route_dist > bus_rdist + 220.0 {
             continue
         }
         let bdx = j.x - bus.x
         let bdz = j.z - bus.z
-        if bdx * bdx + bdz * bdz < 30.0 * 30.0 {
+        if bdx * bdx + bdz * bdz < 32.0 * 32.0 {
+            continue
+        }
+        // At most one junction maneuver per junction
+        let junction_busy = for k in 0..cars.len() {
+            if cars[k].active && is_junction_mode(cars[k].ai_mode) && cars[k].junction_idx == ji {
+                break true
+            }
+        } else {
+            false
+        }
+        if junction_busy {
             continue
         }
 
@@ -1175,7 +1254,7 @@ fn try_spawn_junction_car(
                 }
                 let cdx = sx - cars[k].x
                 let cdz = sz - cars[k].z
-                if cdx * cdx + cdz * cdz < 12.0 * 12.0 {
+                if cdx * cdx + cdz * cdz < 14.0 * 14.0 {
                     break false
                 }
             } else {
@@ -1184,22 +1263,22 @@ fn try_spawn_junction_car(
             if !clear {
                 continue
             }
+            reset_car_to_cruise(mut c, 4.8, 6.5)
+            c.active = true
             c.ai_mode = AI_MODE_SIDE_MERGE_IN
             c.junction_idx = ji
             c.cross_s = side_sign * 18.0
             c.cross_dir = -side_sign
             c.turn_t = 0.0
             c.direction = 1
-            c.speed = 6.5
+            c.target_speed = 9.5
             c.x = sx
             c.y = j.y
             c.z = sz
             c.yaw_deg = std.f64.atan2(j.cross_fx * c.cross_dir, j.cross_fz * c.cross_dir) * 180.0 / std.f64.PI
             c.pitch_deg = 0.0
-            c.hazard = false
             c.left_blinker = side_sign < 0.0
             c.right_blinker = side_sign > 0.0
-            c.stuck_timer = 0.0
             return true
         } else {
             let cdir = if (car_idx % 2) == 0 { 1.0 } else { -1.0 }
@@ -1214,7 +1293,7 @@ fn try_spawn_junction_car(
                 }
                 let cdx = sx - cars[k].x
                 let cdz = sz - cars[k].z
-                if cdx * cdx + cdz * cdz < 12.0 * 12.0 {
+                if cdx * cdx + cdz * cdz < 14.0 * 14.0 {
                     break false
                 }
             } else {
@@ -1223,21 +1302,20 @@ fn try_spawn_junction_car(
             if !clear {
                 continue
             }
+            let keep_lane = c.base_lane
+            reset_car_to_cruise(mut c, keep_lane, 8.0)
+            c.active = true
             c.ai_mode = AI_MODE_CROSS_STRAIGHT
             c.junction_idx = ji
             c.cross_s = s0
             c.cross_dir = cdir
             c.turn_t = 0.0
-            c.speed = 8.0
+            c.target_speed = 10.0
             c.x = sx
             c.y = j.y
             c.z = sz
             c.yaw_deg = std.f64.atan2(j.cross_fx * cdir, j.cross_fz * cdir) * 180.0 / std.f64.PI
             c.pitch_deg = 0.0
-            c.hazard = false
-            c.left_blinker = false
-            c.right_blinker = false
-            c.stuck_timer = 0.0
             return true
         }
     }
@@ -1257,55 +1335,38 @@ fn recycle_car_to_window(
     sim_time: f64,
     prefer_ahead: bool,
 ) {
-    if (car_idx % 11) == 0 && try_spawn_junction_car(mut c, car_idx, junctions, bus, bus_rdist, cars, sim_time) {
+    if (car_idx % 13) == 0 && try_spawn_junction_car(mut c, car_idx, junctions, bus, bus_rdist, cars, sim_time) {
         return
     }
-
+    let lane = c.base_lane
+    let base_speed = c.target_speed
+    reset_car_to_cruise(mut c, lane, base_speed)
     let cand1 = if prefer_ahead {
         bus_rdist + 215.0 + (car_idx % 5).to_f64() * 14.0
     } else {
-        bus_rdist - 105.0 - (car_idx % 5).to_f64() * 12.0
+        bus_rdist - 115.0 - (car_idx % 5).to_f64() * 12.0
     }
     let step1: f64 = if prefer_ahead { 18.0 } else { -18.0 }
-    let found1 = find_clear_route_dist(route, total_len, cand1, step1, c.base_lane, bus, cars, car_idx, parked)
-    match found1 {
+    match find_clear_route_dist(route, total_len, cand1, step1, lane, bus, cars, car_idx, parked) {
         .Some(rd) => {
             c.route_dist = rd
-            c.lane_offset = c.base_lane
-            c.target_lane = c.base_lane
-            c.ai_mode = AI_MODE_CRUISE
-            c.lat_vel = 0.0
-            c.steer_deg = 0.0
-            c.hazard = false
-            c.left_blinker = false
-            c.right_blinker = false
-            c.stuck_timer = 0.0
-            c.speed = c.target_speed
             sync_car_world_pose(mut c, route)
         },
         .None => {
             let cand2 = if prefer_ahead {
-                bus_rdist - 105.0 - (car_idx % 5).to_f64() * 12.0
+                bus_rdist - 115.0 - (car_idx % 5).to_f64() * 12.0
             } else {
                 bus_rdist + 215.0 + (car_idx % 5).to_f64() * 14.0
             }
             let step2: f64 = if prefer_ahead { -18.0 } else { 18.0 }
-            match find_clear_route_dist(route, total_len, cand2, step2, c.base_lane, bus, cars, car_idx, parked) {
+            match find_clear_route_dist(route, total_len, cand2, step2, lane, bus, cars, car_idx, parked) {
                 .Some(rd2) => {
                     c.route_dist = rd2
-                    c.lane_offset = c.base_lane
-                    c.target_lane = c.base_lane
-                    c.ai_mode = AI_MODE_CRUISE
-                    c.lat_vel = 0.0
-                    c.steer_deg = 0.0
-                    c.hazard = false
-                    c.left_blinker = false
-                    c.right_blinker = false
-                    c.stuck_timer = 0.0
-                    c.speed = c.target_speed
                     sync_car_world_pose(mut c, route)
                 },
                 .None => {
+                    // No safe slot right now: deactivate; pool manager reactivates it later
+                    c.active = false
                     c.speed = 0.0
                 },
             }
@@ -1339,50 +1400,34 @@ fn step_junction_car(
     if c.ai_mode == AI_MODE_CROSS_STRAIGHT {
         let v_des = std.f64.min(11.5, c.target_speed * 0.85)
         let accel = compute_idm_accel(c.speed, v_des, 100.0, 0.0, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
+        let stop_s = -c.cross_dir * 9.5
+        let gap = (stop_s - c.cross_s) * c.cross_dir - hl
 
-        // Obey cross-street signal phase
-        if j.has_signal && j.tlight_idx < tlights.len() {
-            let cphase = traffic_light_cross_phase(tlights[j.tlight_idx], sim_time)
-            if cphase != 0 {
-                // Stop line before main road at cross_s = -c.cross_dir * 9.5
-                let stop_s = -c.cross_dir * 9.5
-                let gap = (stop_s - c.cross_s) * c.cross_dir - hl
-                if gap > -0.8 && gap < 30.0 {
-                    let eff_g = std.f64.max(0.2, gap)
-                    let need_dec = (c.speed * c.speed) / (2.0 * eff_g)
-                    if cphase == 2 || need_dec <= 5.5 {
-                        let sig_a = compute_idm_accel(c.speed, v_des, eff_g, c.speed, 1.4, 0.9, dp.a_max, dp.b_comf)
-                        if sig_a < accel {
-                            accel = sig_a
-                        }
-                    }
+        if gap > -0.6 && gap < 30.0 {
+            let need_stop = if j.has_signal && j.tlight_idx < tlights.len() {
+                let cphase = traffic_light_cross_phase(tlights[j.tlight_idx], sim_time)
+                if cphase == 2 {
+                    true
+                } else if cphase == 1 {
+                    let eff = std.f64.max(0.2, gap)
+                    let need_dec = (c.speed * c.speed) / (2.0 * eff)
+                    need_dec <= 5.5
+                } else {
+                    false
                 }
+            } else if !j.has_signal {
+                !main_corridor_clear_for_cross(j, cars, bus, bus_rdist)
+            } else {
+                false
             }
-        }
-
-        // Unsignalized junctions: cross traffic yields to approaching main-corridor traffic
-        if !j.has_signal {
-            let stop_s = -c.cross_dir * 9.5
-            let gap = (stop_s - c.cross_s) * c.cross_dir - hl
-            if gap > -0.5 && gap < 28.0 && !main_corridor_clear_for_cross(j, cars, bus, bus_rdist) {
+            let bdx = bus.x - j.x
+            let bdz = bus.z - j.z
+            let bus_in_box = bdx * bdx + bdz * bdz < 16.0 * 16.0
+            if need_stop || bus_in_box {
                 let eff_g = std.f64.max(0.2, gap)
                 let sig_a = compute_idm_accel(c.speed, v_des, eff_g, c.speed, 1.4, 0.9, dp.a_max, dp.b_comf)
                 if sig_a < accel {
                     accel = sig_a
-                }
-            }
-        }
-
-        // Yield if player bus is directly inside the intersection box
-        let bdx = bus.x - j.x
-        let bdz = bus.z - j.z
-        if bdx * bdx + bdz * bdz < 14.0 * 14.0 {
-            let stop_s = -c.cross_dir * 9.5
-            let gap = (stop_s - c.cross_s) * c.cross_dir - hl
-            if gap > -0.5 && gap < 25.0 {
-                let bus_a = compute_idm_accel(c.speed, v_des, std.f64.max(0.2, gap), c.speed, 1.8, 1.1, dp.a_max, dp.b_comf)
-                if bus_a < accel {
-                    accel = bus_a
                 }
             }
         }
@@ -1395,9 +1440,9 @@ fn step_junction_car(
             if cars[k].junction_idx != c.junction_idx || cars[k].cross_dir != c.cross_dir {
                 continue
             }
-            let gap = (cars[k].cross_s - c.cross_s) * c.cross_dir - hl - vehicle_half_l(cars[k].vehicle_type)
-            if gap > 0.0 && gap < 32.0 {
-                let fa = compute_idm_accel(c.speed, v_des, gap, c.speed - cars[k].speed, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
+            let ahead_gap = (cars[k].cross_s - c.cross_s) * c.cross_dir - hl - vehicle_half_l(cars[k].vehicle_type)
+            if ahead_gap > 0.0 && ahead_gap < 32.0 {
+                let fa = compute_idm_accel(c.speed, v_des, ahead_gap, c.speed - cars[k].speed, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
                 if fa < accel {
                     accel = fa
                 }
@@ -1414,8 +1459,8 @@ fn step_junction_car(
         c.x = j.x + j.cross_fx * c.cross_s + r_cx * 2.0
         c.y = j.y
         c.z = j.z + j.cross_fz * c.cross_s + r_cz * 2.0
-        c.yaw_deg = std.f64.atan2(j.cross_fx * c.cross_dir, j.cross_fz * c.cross_dir) * 180.0 / std.f64.PI
         c.pitch_deg = c.pitch_dyn_deg
+        c.yaw_deg = std.f64.atan2(j.cross_fx * c.cross_dir, j.cross_fz * c.cross_dir) * 180.0 / std.f64.PI
         c.steer_deg = 0.0
 
         if std.f64.abs(c.cross_s) > j.arm_len {
@@ -1425,83 +1470,93 @@ fn step_junction_car(
     }
 
     if c.ai_mode == AI_MODE_SIDE_MERGE_IN {
+        let arm_side: f64 = if c.cross_dir < 0.0 { 1.0 } else { -1.0 }
+        let stop_abs = 11.0 + hl
         if c.turn_t <= 0.0 {
-            // Approach side-arm stop line at |cross_s| = 9.0
-            let stop_abs: f64 = 9.0
             let dist_to_stop = std.f64.abs(c.cross_s) - stop_abs
             let green_ok = if j.has_signal && j.tlight_idx < tlights.len() {
                 traffic_light_cross_phase(tlights[j.tlight_idx], sim_time) == 0
             } else {
                 true
             }
-            let gap_ok = green_ok
-            if gap_ok && dist_to_stop <= 1.2 {
-                // Check main corridor curb lane gap acceptance
-                let main_clear = main_corridor_clear_for_merge(j, cars, bus, bus_rdist, bus_lat)
-                if main_clear {
-                    c.turn_t = 0.001
-                } else {
-                    gap_ok = false
-                }
-            }
-
-            if !gap_ok && dist_to_stop > -0.5 {
-                let sa = compute_idm_accel(c.speed, 7.5, std.f64.max(0.2, dist_to_stop), c.speed, 1.2, 0.9, dp.a_max, dp.b_comf)
-                c.speed = std.f64.clamp(c.speed + sa * dt, 0.0, 9.0)
-                c.braking = sa < -0.5 || c.speed < 0.4
+            let can_go = green_ok
+                && dist_to_stop <= 1.2
+                && main_corridor_clear_for_merge(j, cars, bus, bus_rdist, bus_lat)
+            if can_go {
+                c.turn_t = 0.001
             } else {
-                let ga = compute_idm_accel(c.speed, 7.5, 50.0, 0.0, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
-                c.speed = std.f64.clamp(c.speed + ga * dt, 0.0, 9.0)
-                c.braking = ga < -0.5
-            }
-
-            c.cross_s += c.cross_dir * c.speed * dt
-            let r_cx = -j.cross_fz * c.cross_dir
-            let r_cz = j.cross_fx * c.cross_dir
-            c.x = j.x + j.cross_fx * c.cross_s + r_cx * 2.0
-            c.y = j.y
-            c.z = j.z + j.cross_fz * c.cross_s + r_cz * 2.0
-            c.yaw_deg = std.f64.atan2(j.cross_fx * c.cross_dir, j.cross_fz * c.cross_dir) * 180.0 / std.f64.PI
-            c.pitch_deg = 0.0
-        } else {
-            // Execute quadratic Bezier turn onto main corridor (j.route_dist + 14.0, lane 4.8)
-            let side_sign: f64 = if c.cross_dir < 0.0 { 1.0 } else { -1.0 }
-            let p0x = j.x + j.cross_fx * (side_sign * 9.0)
-            let p0z = j.z + j.cross_fz * (side_sign * 9.0)
-            let rx_m = -j.main_fz
-            let rz_m = j.main_fx
-            let p1x = j.x + rx_m * 4.8
-            let p1z = j.z + rz_m * 4.8
-            let out_pose = sample_route_at_dist(route, std.f64.min(total_len - 10.0, j.route_dist + 14.0), 0)
-            let p2x = out_pose.x + (-out_pose.fz) * 4.8
-            let p2z = out_pose.z + out_pose.fx * 4.8
-
-            c.speed = std.f64.clamp(c.speed + 1.8 * dt, 4.5, 9.5)
-            c.braking = false
-            c.turn_t += (c.speed * dt) / 17.5
-            let t = std.f64.clamp(c.turn_t, 0.0, 1.0)
-            let u = 1.0 - t
-            c.x = u * u * p0x + 2.0 * u * t * p1x + t * t * p2x
-            c.z = u * u * p0z + 2.0 * u * t * p1z + t * t * p2z
-            c.y = j.y + t * (out_pose.y - j.y)
-            let tx = 2.0 * u * (p1x - p0x) + 2.0 * t * (p2x - p1x)
-            let tz = 2.0 * u * (p1z - p0z) + 2.0 * t * (p2z - p1z)
-            c.yaw_deg = std.f64.atan2(tx, tz) * 180.0 / std.f64.PI
-            c.steer_deg = if side_sign > 0.0 { -18.0 } else { 18.0 }
-
-            if c.turn_t >= 1.0 {
-                c.ai_mode = AI_MODE_CRUISE
-                c.route_dist = std.f64.min(total_len - 10.0, j.route_dist + 14.0)
-                c.lane_offset = 4.8
-                c.target_lane = 4.8
-                c.base_lane = 4.8
-                c.direction = 1
-                c.left_blinker = false
-                c.right_blinker = false
+                let v_arm = 7.5
+                let arm_acc = compute_idm_accel(c.speed, v_arm, 100.0, 0.0, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
+                let mut_acc = arm_acc
+                if dist_to_stop < 28.0 && dist_to_stop > -0.5 {
+                    let stop_a = compute_idm_accel(c.speed, v_arm, std.f64.max(0.2, dist_to_stop), c.speed, 1.2, 0.9, dp.a_max, dp.b_comf)
+                    if stop_a < mut_acc {
+                        mut_acc = stop_a
+                    }
+                }
+                for k in 0..cars.len() {
+                    if k == car_idx || !cars[k].active {
+                        continue
+                    }
+                    if cars[k].junction_idx != c.junction_idx || cars[k].cross_dir != c.cross_dir {
+                        continue
+                    }
+                    if cars[k].ai_mode != AI_MODE_SIDE_MERGE_IN && cars[k].ai_mode != AI_MODE_CROSS_STRAIGHT {
+                        continue
+                    }
+                    let ahead_gap = (cars[k].cross_s - c.cross_s) * c.cross_dir - hl - vehicle_half_l(cars[k].vehicle_type)
+                    if ahead_gap > 0.0 && ahead_gap < 30.0 {
+                        let fa = compute_idm_accel(c.speed, v_arm, ahead_gap, c.speed - cars[k].speed, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
+                        if fa < mut_acc {
+                            mut_acc = fa
+                        }
+                    }
+                }
+                c.speed = std.f64.clamp(c.speed + mut_acc * dt, 0.0, 8.0)
+                c.braking = mut_acc < -0.5 || (c.speed < 0.4 && v_arm > 1.0)
+                c.pitch_dyn_deg = std.f64.clamp(mut_acc * 0.42, -3.2, 2.2)
+                c.cross_s += c.cross_dir * c.speed * dt
+                let r_cx = -j.cross_fz * c.cross_dir
+                let r_cz = j.cross_fx * c.cross_dir
+                c.x = j.x + j.cross_fx * c.cross_s + r_cx * 2.0
+                c.y = j.y
+                c.z = j.z + j.cross_fz * c.cross_s + r_cz * 2.0
+                c.yaw_deg = std.f64.atan2(j.cross_fx * c.cross_dir, j.cross_fz * c.cross_dir) * 180.0 / std.f64.PI
+                c.pitch_deg = c.pitch_dyn_deg
                 c.steer_deg = 0.0
-                c.lane_cooldown = 3.0
-                sync_car_world_pose(mut c, route)
+                return
             }
+        }
+        // Execute quadratic Bezier turn onto main corridor curb lane (4.8)
+        let p0x = j.x + j.cross_fx * (arm_side * stop_abs) + (-j.cross_fz * c.cross_dir) * 2.0
+        let p0z = j.z + j.cross_fz * (arm_side * stop_abs) + (j.cross_fx * c.cross_dir) * 2.0
+        let p1x = j.x + (-j.main_fz) * 4.8
+        let p1z = j.z + j.main_fx * 4.8
+        let out_rd = std.f64.min(total_len - 10.0, j.route_dist + 14.0)
+        let out_pose = sample_route_at_dist(route, out_rd, 0)
+        let p2x = out_pose.x + (-out_pose.fz) * 4.8
+        let p2z = out_pose.z + out_pose.fx * 4.8
+
+        c.speed = std.f64.clamp(c.speed + 2.0 * dt, 4.5, 8.5)
+        c.braking = false
+        c.turn_t += (c.speed * dt) / 18.0
+        let t = std.f64.clamp(c.turn_t, 0.0, 1.0)
+        let u = 1.0 - t
+        c.x = u * u * p0x + 2.0 * u * t * p1x + t * t * p2x
+        c.z = u * u * p0z + 2.0 * u * t * p1z + t * t * p2z
+        c.y = j.y + t * (out_pose.y - j.y)
+        let tx = 2.0 * u * (p1x - p0x) + 2.0 * t * (p2x - p1x)
+        let tz = 2.0 * u * (p1z - p0z) + 2.0 * t * (p2z - p1z)
+        c.yaw_deg = std.f64.atan2(tx, tz) * 180.0 / std.f64.PI
+        c.steer_deg = if arm_side > 0.0 { -18.0 } else { 18.0 }
+        c.right_blinker = arm_side > 0.0
+        c.left_blinker = arm_side < 0.0
+
+        if c.turn_t >= 1.0 {
+            reset_car_to_cruise(mut c, 4.8, c.speed)
+            c.route_dist = out_rd
+            c.lane_cooldown = 5.0
+            sync_car_world_pose(mut c, route)
         }
         return
     }
@@ -1511,10 +1566,8 @@ fn step_junction_car(
         let in_pose = sample_route_at_dist(route, std.f64.max(8.0, j.route_dist - 10.0), c.seg_hint)
         let p0x = in_pose.x + (-in_pose.fz) * 4.8
         let p0z = in_pose.z + in_pose.fx * 4.8
-        let rx_m = -j.main_fz
-        let rz_m = j.main_fx
-        let p1x = j.x + rx_m * 4.8
-        let p1z = j.z + rz_m * 4.8
+        let p1x = j.x + (-j.main_fz) * 4.8
+        let p1z = j.z + j.main_fx * 4.8
         let p2x = j.x + j.cross_fx * 13.0
         let p2z = j.z + j.cross_fz * 13.0
 
@@ -1534,18 +1587,25 @@ fn step_junction_car(
         c.yaw_deg = std.f64.atan2(tx, tz) * 180.0 / std.f64.PI
         c.cross_s = 13.0
         c.cross_dir = 1.0
-    } else {
-        c.right_blinker = false
-        c.steer_deg = 0.0
-        c.speed = std.f64.clamp(c.speed + 1.5 * dt, 5.0, 9.5)
-        c.cross_s += c.speed * dt
-        c.x = j.x + j.cross_fx * c.cross_s
-        c.y = j.y
-        c.z = j.z + j.cross_fz * c.cross_s
-        c.yaw_deg = std.f64.atan2(j.cross_fx, j.cross_fz) * 180.0 / std.f64.PI
-        if c.cross_s > j.arm_len {
-            recycle_car_to_window(mut c, car_idx, route, total_len, bus, bus_rdist, cars, parked, junctions, sim_time, true)
+        if c.turn_t >= 1.0 {
+            c.turn_t = 1.0
+            c.right_blinker = false
+            c.left_blinker = false
+            c.steer_deg = 0.0
         }
+        return
+    }
+    c.right_blinker = false
+    c.left_blinker = false
+    c.steer_deg = 0.0
+    c.speed = std.f64.clamp(c.speed + 1.5 * dt, 5.0, 9.5)
+    c.cross_s += c.speed * dt
+    c.x = j.x + j.cross_fx * c.cross_s
+    c.y = j.y
+    c.z = j.z + j.cross_fz * c.cross_s
+    c.yaw_deg = std.f64.atan2(j.cross_fx, j.cross_fz) * 180.0 / std.f64.PI
+    if c.cross_s > j.arm_len {
+        recycle_car_to_window(mut c, car_idx, route, total_len, bus, bus_rdist, cars, parked, junctions, sim_time, true)
     }
 }
 
@@ -1553,77 +1613,86 @@ fn resolve_npc_npc_collisions(mut cars: Vec<TrafficCar>, route: [RoutePoint]) {
     let n = cars.len()
     for _pass in 0..2 {
         for i in 0..n {
-        if !cars[i].active {
-            continue
-        }
-        let a = cars[i]
-        let aw = vehicle_half_w(a.vehicle_type)
-        let al = vehicle_half_l(a.vehicle_type)
-        let a_yaw = a.yaw_deg * std.f64.PI / 180.0
-        let obb_a = make_obb(a.x, a.z, a_yaw, aw, al)
-
-        for j in (i + 1)..n {
-            if !cars[j].active {
+            if !cars[i].active {
                 continue
             }
-            let b = cars[j]
-            let dx = a.x - b.x
-            let dz = a.z - b.z
-            if dx * dx + dz * dz > 12.0 * 12.0 {
-                continue
+            let a = cars[i]
+            let aw = vehicle_half_w(a.vehicle_type)
+            let al = vehicle_half_l(a.vehicle_type)
+            let a_yaw = a.yaw_deg * std.f64.PI / 180.0
+            let obb_a = make_obb(a.x, a.z, a_yaw, aw, al)
+
+            for j in (i + 1)..n {
+                if !cars[j].active {
+                    continue
+                }
+                let b = cars[j]
+                let dx = a.x - b.x
+                let dz = a.z - b.z
+                if dx * dx + dz * dz > 14.0 * 14.0 {
+                    continue
+                }
+                let bw = vehicle_half_w(b.vehicle_type)
+                let bl = vehicle_half_l(b.vehicle_type)
+                let both_main = is_main_corridor_mode(a.ai_mode) && is_main_corridor_mode(b.ai_mode)
+                if both_main {
+                    let lane_sep = std.f64.abs(a.lane_offset - b.lane_offset)
+                    let width_sum = aw + bw
+                    if a.direction == b.direction {
+                        // Parallel lanes: route-space spacing is authoritative; rigid OBBs chord curves
+                        if lane_sep > width_sum + 0.35 {
+                            continue
+                        }
+                        if std.f64.abs(a.route_dist - b.route_dist) >= al + bl + 0.6 {
+                            continue
+                        }
+                    } else {
+                        if lane_sep > width_sum + 2.0 {
+                            continue
+                        }
+                    }
+                }
+                let b_yaw = b.yaw_deg * std.f64.PI / 180.0
+                let obb_b = make_obb(b.x, b.z, b_yaw, bw, bl)
+                let col = test_obb_overlap(obb_a, obb_b)
+                if col.hit {
+                    let sep = col.depth + 0.03
+                    let share_a = if a.ai_mode == AI_MODE_CURB_STOP { 0.0 } else if b.ai_mode == AI_MODE_CURB_STOP { 1.0 } else { 0.5 }
+                    let share_b = 1.0 - share_a
+
+                    let pax = col.nx * sep * share_a
+                    let paz = col.nz * sep * share_a
+                    let pbx = -col.nx * sep * share_b
+                    let pbz = -col.nz * sep * share_b
+
+                    a.x += pax
+                    a.z += paz
+                    b.x += pbx
+                    b.z += pbz
+
+                    if is_main_corridor_mode(a.ai_mode) {
+                        let pa = sample_route_at_dist(route, a.route_dist, a.seg_hint)
+                        a.route_dist += pax * pa.fx + paz * pa.fz
+                        a.lane_offset = clamp_lane_for_dir(a.direction, a.lane_offset + pax * (-pa.fz) + paz * pa.fx)
+                        a.target_lane = nearest_corridor_lane(a.direction, a.lane_offset)
+                    }
+                    if is_main_corridor_mode(b.ai_mode) {
+                        let pb = sample_route_at_dist(route, b.route_dist, b.seg_hint)
+                        b.route_dist += pbx * pb.fx + pbz * pb.fz
+                        b.lane_offset = clamp_lane_for_dir(b.direction, b.lane_offset + pbx * (-pb.fz) + pbz * pb.fx)
+                        b.target_lane = nearest_corridor_lane(b.direction, b.lane_offset)
+                    }
+
+                    a.speed = std.f64.min(a.speed, 2.5)
+                    b.speed = std.f64.min(b.speed, 2.5)
+                    a.braking = true
+                    b.braking = true
+                    // No HAZARD mode here: a brief brake is enough and avoids stall cascades
+                    cars[j] = b
+                    obb_a = make_obb(a.x, a.z, a_yaw, aw, al)
+                }
             }
-            let bw = vehicle_half_w(b.vehicle_type)
-            let bl = vehicle_half_l(b.vehicle_type)
-            let b_yaw = b.yaw_deg * std.f64.PI / 180.0
-            let obb_b = make_obb(b.x, b.z, b_yaw, bw, bl)
-            let col = test_obb_overlap(obb_a, obb_b)
-            if col.hit {
-                let sep = col.depth + 0.03
-                let share_a = if a.ai_mode == AI_MODE_CURB_STOP { 0.0 } else if b.ai_mode == AI_MODE_CURB_STOP { 1.0 } else { 0.5 }
-                let share_b = 1.0 - share_a
-
-                let pax = col.nx * sep * share_a
-                let paz = col.nz * sep * share_a
-                let pbx = -col.nx * sep * share_b
-                let pbz = -col.nz * sep * share_b
-
-                a.x += pax
-                a.z += paz
-                b.x += pbx
-                b.z += pbz
-
-                if is_main_corridor_mode(a.ai_mode) {
-                    let pa = sample_route_at_dist(route, a.route_dist, a.seg_hint)
-                    a.route_dist += pax * pa.fx + paz * pa.fz
-                    a.lane_offset += pax * (-pa.fz) + paz * pa.fx
-                }
-                if is_main_corridor_mode(b.ai_mode) {
-                    let pb = sample_route_at_dist(route, b.route_dist, b.seg_hint)
-                    b.route_dist += pbx * pb.fx + pbz * pb.fz
-                    b.lane_offset += pbx * (-pb.fz) + pbz * pb.fx
-                }
-
-                a.speed = std.f64.min(a.speed, 1.5)
-                b.speed = std.f64.min(b.speed, 1.5)
-                a.braking = true
-                b.braking = true
-                if col.depth > 0.16
-                    && is_main_corridor_mode(a.ai_mode)
-                    && is_main_corridor_mode(b.ai_mode)
-                    && a.ai_mode != AI_MODE_CURB_STOP
-                    && b.ai_mode != AI_MODE_CURB_STOP {
-                    a.ai_mode = AI_MODE_INCIDENT_HAZARD
-                    b.ai_mode = AI_MODE_INCIDENT_HAZARD
-                    a.mode_timer = 2.2
-                    b.mode_timer = 2.2
-                    a.hazard = true
-                    b.hazard = true
-                }
-                cars[j] = b
-                obb_a = make_obb(a.x, a.z, a_yaw, aw, al)
-            }
-        }
-        cars[i] = a
+            cars[i] = a
         }
     }
 }
@@ -1674,18 +1743,10 @@ pub fn update_traffic(
                 let cand = bus_rdist + 185.0 + (i % 6).to_f64() * 14.0
                 match find_clear_route_dist(route, total_len, cand, 16.0, c.base_lane, bus, cars, i, parked) {
                     .Some(rd) => {
+                        let speed = c.target_speed
+                        reset_car_to_cruise(mut c, c.base_lane, speed)
                         c.active = true
                         c.route_dist = rd
-                        c.lane_offset = c.base_lane
-                        c.target_lane = c.base_lane
-                        c.ai_mode = AI_MODE_CRUISE
-                        c.speed = c.target_speed
-                        c.lat_vel = 0.0
-                        c.steer_deg = 0.0
-                        c.hazard = false
-                        c.left_blinker = false
-                        c.right_blinker = false
-                        c.stuck_timer = 0.0
                         sync_car_world_pose(mut c, route)
                         cars[i] = c
                         need -= 1
@@ -1733,8 +1794,9 @@ pub fn update_traffic(
 
         let dp = driver_params_for(c.driver_style)
         let hl = vehicle_half_l(c.vehicle_type)
+        let dir_s: f64 = if c.direction >= 0 { 1.0 } else { -1.0 }
 
-        // Incident hazard recovery
+        // Incident hazard recovery (bus collisions)
         if c.ai_mode == AI_MODE_INCIDENT_HAZARD {
             c.mode_timer -= dt
             c.hazard = true
@@ -1744,16 +1806,16 @@ pub fn update_traffic(
             c.braking = c.speed > 0.2
             c.pitch_dyn_deg = 0.0
             if c.mode_timer <= 0.0 {
-                c.ai_mode = AI_MODE_CRUISE
-                c.hazard = false
-                c.stuck_timer = 0.0
+                let lane = nearest_corridor_lane(c.direction, c.lane_offset)
+                let spd = std.f64.max(c.speed, 1.5)
+                reset_car_to_cruise(mut c, lane, spd)
             }
             sync_car_world_pose(mut c, route)
             cars[i] = c
             continue
         }
 
-        // Curb-stop behavior for taxis & minibuses
+        // Curb-stop behavior for taxis & minibuses (forward right lane only)
         if c.ai_mode == AI_MODE_CURB_STOP {
             c.mode_timer -= dt
             c.target_lane = 5.15
@@ -1768,19 +1830,22 @@ pub fn update_traffic(
             let lat_err = c.target_lane - c.lane_offset
             let des_lv = std.f64.clamp(lat_err * 2.2, -1.8, 1.8)
             c.lat_vel += (des_lv - c.lat_vel) * (1.0 - std.f64.exp(-6.0 * dt))
-            c.lane_offset += c.lat_vel * dt
+            c.lane_offset = clamp_lane_for_dir(1, c.lane_offset + c.lat_vel * dt)
             c.route_dist += c.speed * dt
             c.steer_deg = std.f64.clamp(-std.f64.atan2(c.lat_vel, std.f64.max(c.speed, 3.0)) * 180.0 / std.f64.PI * 1.4, -26.0, 26.0)
 
             if c.mode_timer <= 0.0 {
+                let back_lane = nearest_corridor_lane(1, 4.8)
                 let (safe, _fg, _fv) = is_target_lane_safe_for_change(
-                    cars, i, c.route_dist, c.direction, 4.8, c.speed, hl,
+                    cars, i, c.route_dist, 1, back_lane, c.speed, hl,
                     bus_rdist, bus_lat, bus.speed, parked, route, c.seg_hint, dp,
                 )
                 c.left_blinker = true
                 if safe {
-                    c.ai_mode = AI_MODE_CRUISE
-                    c.target_lane = c.base_lane
+                    c.ai_mode = AI_MODE_LANE_CHANGE
+                    c.target_lane = back_lane
+                    c.base_lane = back_lane
+                    c.signal_pre_timer = 0.55
                     c.hazard = false
                     c.lane_cooldown = 16.0
                 }
@@ -1806,7 +1871,7 @@ pub fn update_traffic(
         }
 
         // Trigger occasional junction right turn-out for right-lane forward cars
-        if c.direction > 0 && c.lane_offset > 3.6 && c.ai_mode == AI_MODE_CRUISE && c.lane_cooldown <= 0.0 && junctions.len() > 0 {
+        if c.direction > 0 && c.lane_offset > 3.6 && c.ai_mode == AI_MODE_CRUISE && c.lane_cooldown <= 0.0 && c.speed > 2.0 && junctions.len() > 0 {
             for ji in 0..junctions.len() {
                 let j = junctions[ji]
                 if !j.has_right_arm {
@@ -1819,19 +1884,19 @@ pub fn update_traffic(
                         if k == i || !cars[k].active {
                             continue
                         }
-                        let km = cars[k].ai_mode
-                        if (km == AI_MODE_CROSS_STRAIGHT || km == AI_MODE_SIDE_MERGE_IN || km == AI_MODE_MAIN_TURN_OUT) && cars[k].junction_idx == ji {
+                        if is_junction_mode(cars[k].ai_mode) && cars[k].junction_idx == ji {
                             break true
                         }
                     } else {
                         false
                     }
-                    if j_ok && !junction_busy && ((i + ji) % 7) == 0 {
+                    if j_ok && !junction_busy && !junction_box_occupied(j, cars, i) && ((i + ji) % 7) == 0 {
                         c.ai_mode = AI_MODE_MAIN_TURN_OUT
                         c.junction_idx = ji
                         c.turn_t = 0.0
                         c.right_blinker = true
                         c.left_blinker = false
+                        c.lane_cooldown = 12.0
                         break
                     }
                 }
@@ -1857,19 +1922,28 @@ pub fn update_traffic(
             v_des = std.f64.max(v_des, 14.5 * dp.v_scale)
         }
 
-        // Leader following in current lane (IDM)
+        // Leader following in current lane (and target lane while changing)
         let leader = find_leader_in_lane(
             cars, i, c.route_dist, c.direction, c.lane_offset, hl,
             bus_rdist, bus_lat, bus.speed, parked, route, c.seg_hint,
         )
+        if c.ai_mode == AI_MODE_LANE_CHANGE && std.f64.abs(c.target_lane - c.lane_offset) > 0.05 {
+            let leader2 = find_leader_in_lane(
+                cars, i, c.route_dist, c.direction, c.target_lane, hl,
+                bus_rdist, bus_lat, bus.speed, parked, route, c.seg_hint,
+            )
+            if leader2.has_leader && (!leader.has_leader || leader2.gap < leader.gap) {
+                leader = leader2
+            }
+        }
         let accel = if leader.has_leader {
             compute_idm_accel(c.speed, v_des, leader.gap, c.speed - leader.speed, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
         } else {
             compute_idm_accel(c.speed, v_des, 120.0, 0.0, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
         }
 
-        // Traffic light + crosswalk stop line
-        let waiting_at_red = false
+        // Traffic light + crosswalk stop line (both directions)
+        let waiting_at_line = false
         match find_stop_line_ahead(c.route_dist, c.direction, c.speed, tlights, crosswalks, sim_time, route) {
             .Some(line_gap) => {
                 let stop_acc = compute_idm_accel(c.speed, v_des, std.f64.max(0.2, line_gap), c.speed, 1.4, 0.9, dp.a_max, dp.b_comf)
@@ -1877,23 +1951,26 @@ pub fn update_traffic(
                     accel = stop_acc
                 }
                 if line_gap < 6.0 && c.speed < 0.8 {
-                    waiting_at_red = true
+                    waiting_at_line = true
                 }
             },
             .None => (),
         }
 
-        // Yield before a junction box occupied by crossing/turning traffic
-        let dir_s_j: f64 = if c.direction >= 0 { 1.0 } else { -1.0 }
+        // Yield before a junction box only when a crossing/turning car is actually inside it
+        let waiting_at_box = false
         for ji in 0..junctions.len() {
             let j = junctions[ji]
-            let approach = (j.route_dist - c.route_dist) * dir_s_j
-            if approach > 3.0 && approach < 46.0 {
+            let approach = (j.route_dist - c.route_dist) * dir_s
+            if approach > hl + 3.0 && approach < 46.0 {
                 if junction_box_occupied(j, cars, i) {
-                    let line_gap = std.f64.max(0.2, approach - hl - 4.0)
+                    let line_gap = std.f64.max(0.2, approach - hl - 6.0)
                     let box_acc = compute_idm_accel(c.speed, v_des, line_gap, c.speed, 1.4, 0.9, dp.a_max, dp.b_comf)
                     if box_acc < accel {
                         accel = box_acc
+                    }
+                    if line_gap < 8.0 && c.speed < 0.8 {
+                        waiting_at_box = true
                     }
                     break
                 }
@@ -1931,49 +2008,63 @@ pub fn update_traffic(
             }
         }
 
-        // MOBIL Lane-Change & Overtaking (forward & oncoming multi-lane)
-        if c.ai_mode == AI_MODE_CRUISE && c.lane_cooldown <= 0.0 && !waiting_at_red {
-            let alt_lane: f64 = if c.direction > 0 {
-                if std.f64.abs(c.lane_offset - 4.8) < 1.0 { 2.0 } else { 4.8 }
+        // MOBIL Lane-Change & Overtaking (only from a regular lane, clear of junctions)
+        if c.ai_mode == AI_MODE_CRUISE && c.lane_cooldown <= 0.0 && !waiting_at_line && !waiting_at_box && c.speed > 1.5 {
+            let near_junction_ahead = for ji in 0..junctions.len() {
+                let ap = (junctions[ji].route_dist - c.route_dist) * dir_s
+                if ap > 0.0 && ap < 32.0 {
+                    break true
+                }
             } else {
-                if std.f64.abs(c.lane_offset - (-5.0)) < 1.0 { -2.2 } else { -5.0 }
+                false
             }
-
-            let want_change = false
-            // Strong motivation to leave right lane if blocked by parked car, curb-stopped car, or stopped bus
-            let blocked_by_obs = leader.has_leader && leader.is_stopped_obs && leader.gap < 34.0
-            let slow_leader = leader.has_leader && leader.gap < 30.0 && leader.speed < v_des * 0.72
-            let bias_back_right = (c.direction > 0 && std.f64.abs(c.lane_offset - 2.0) < 0.8 && c.base_lane > 3.5)
-                || (c.direction < 0 && std.f64.abs(c.lane_offset - (-2.2)) < 0.8 && c.base_lane < -3.5)
-
-            if blocked_by_obs || slow_leader || bias_back_right {
-                let (safe, alt_fg, alt_fv) = is_target_lane_safe_for_change(
-                    cars, i, c.route_dist, c.direction, alt_lane, c.speed, hl,
-                    bus_rdist, bus_lat, bus.speed, parked, route, c.seg_hint, dp,
-                )
-                if safe {
-                    let a_new = compute_idm_accel(c.speed, v_des, alt_fg, c.speed - alt_fv, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
-                    let incentive = a_new - accel
-                    let threshold = if blocked_by_obs {
-                        0.15
-                    } else if bias_back_right {
-                        -0.25
+            if !near_junction_ahead {
+                let valid_lane = if c.direction > 0 {
+                    std.f64.abs(c.lane_offset - 2.0) < 1.2 || std.f64.abs(c.lane_offset - 4.8) < 1.2
+                } else {
+                    std.f64.abs(c.lane_offset + 2.2) < 1.2 || std.f64.abs(c.lane_offset + 5.0) < 1.2 || std.f64.abs(c.lane_offset + 5.4) < 0.5
+                }
+                if valid_lane {
+                    let alt_lane: f64 = if c.direction > 0 {
+                        if std.f64.abs(c.lane_offset - 4.8) < 1.2 { 2.0 } else { 4.8 }
+                    } else if std.f64.abs(c.lane_offset + 5.0) < 1.2 || std.f64.abs(c.lane_offset + 5.4) < 0.5 {
+                        -2.2
                     } else {
-                        0.45 + dp.politeness * 0.55
+                        -5.0
                     }
-                    if incentive > threshold {
-                        want_change = true
+
+                    let want_change = false
+                    let blocked_by_obs = leader.has_leader && leader.is_stopped_obs && leader.gap < 34.0
+                    let slow_leader = leader.has_leader && leader.gap < 30.0 && leader.speed < v_des * 0.72
+                    let bias_back_right = (c.direction > 0 && std.f64.abs(c.lane_offset - 2.0) < 0.8 && c.base_lane > 3.5)
+                        || (c.direction < 0 && std.f64.abs(c.lane_offset + 2.2) < 0.8 && c.base_lane < -3.5)
+
+                    if blocked_by_obs || slow_leader || bias_back_right {
+                        let (safe, alt_fg, alt_fv) = is_target_lane_safe_for_change(
+                            cars, i, c.route_dist, c.direction, alt_lane, c.speed, hl,
+                            bus_rdist, bus_lat, bus.speed, parked, route, c.seg_hint, dp,
+                        )
+                        if safe {
+                            let a_new = compute_idm_accel(c.speed, v_des, alt_fg, c.speed - alt_fv, dp.s0, dp.t_headway, dp.a_max, dp.b_comf)
+                            let incentive = a_new - accel
+                            let threshold = if blocked_by_obs {
+                                0.15
+                            } else if bias_back_right {
+                                -0.25
+                            } else {
+                                0.45 + dp.politeness * 0.55
+                            }
+                            if incentive > threshold {
+                                c.ai_mode = AI_MODE_LANE_CHANGE
+                                c.target_lane = alt_lane
+                                c.signal_pre_timer = 0.55
+                                let shift_right = (alt_lane - c.lane_offset) * c.direction.to_f64() > 0.0
+                                c.right_blinker = shift_right
+                                c.left_blinker = !shift_right
+                            }
+                        }
                     }
                 }
-            }
-
-            if want_change {
-                c.ai_mode = AI_MODE_LANE_CHANGE
-                c.target_lane = alt_lane
-                c.signal_pre_timer = 0.55
-                let shift_right = (alt_lane - c.lane_offset) * c.direction.to_f64() > 0.0
-                c.right_blinker = shift_right
-                c.left_blinker = !shift_right
             }
         }
 
@@ -1986,16 +2077,16 @@ pub fn update_traffic(
                 c.signal_pre_timer = std.f64.max(0.0, c.signal_pre_timer - dt)
             } else {
                 let lat_err = c.target_lane - c.lane_offset
-                let des_lv = std.f64.clamp(lat_err * 2.4, -2.1, 2.1)
+                let des_lv = std.f64.clamp(lat_err * 2.0, -1.6, 1.6)
                 c.lat_vel += (des_lv - c.lat_vel) * (1.0 - std.f64.exp(-6.0 * dt))
-                c.lane_offset += c.lat_vel * dt
+                c.lane_offset = clamp_lane_for_dir(c.direction, c.lane_offset + c.lat_vel * dt)
                 if std.f64.abs(lat_err) < 0.08 {
                     c.lane_offset = c.target_lane
                     c.lat_vel = 0.0
                     c.ai_mode = AI_MODE_CRUISE
                     c.left_blinker = false
                     c.right_blinker = false
-                    c.lane_cooldown = 4.0
+                    c.lane_cooldown = 5.0
                 }
             }
         } else {
@@ -2003,10 +2094,19 @@ pub fn update_traffic(
             if c.direction < 0 && bus_lat >= 0.3 && std.f64.abs(c.target_lane - (-5.4)) < 0.1 {
                 c.target_lane = c.base_lane
             }
+            // If collision separation moved us off a regular lane, steer back to the nearest one
+            let lane_matches = if c.direction > 0 {
+                std.f64.abs(c.target_lane - 2.0) < 1.2 || std.f64.abs(c.target_lane - 4.8) < 1.2
+            } else {
+                std.f64.abs(c.target_lane + 2.2) < 1.2 || std.f64.abs(c.target_lane + 5.0) < 1.2 || std.f64.abs(c.target_lane + 5.4) < 0.5
+            }
+            if !lane_matches {
+                c.target_lane = nearest_corridor_lane(c.direction, c.lane_offset)
+            }
             let lat_err = c.target_lane - c.lane_offset
             let des_lv = std.f64.clamp(lat_err * 2.2, -1.8, 1.8)
             c.lat_vel += (des_lv - c.lat_vel) * (1.0 - std.f64.exp(-6.0 * dt))
-            c.lane_offset += c.lat_vel * dt
+            c.lane_offset = clamp_lane_for_dir(c.direction, c.lane_offset + c.lat_vel * dt)
             if std.f64.abs(lat_err) < 0.04 && std.f64.abs(c.lat_vel) < 0.05 {
                 c.lat_vel = 0.0
             }
@@ -2019,16 +2119,16 @@ pub fn update_traffic(
         c.braking = accel < -0.55 || (c.speed < 0.45 && v_des > 1.0)
         c.pitch_dyn_deg = std.f64.clamp(accel * 0.42, -3.2, 2.2)
 
-        let dir_s: f64 = if c.direction >= 0 { 1.0 } else { -1.0 }
-        let v_right_in_car = c.lat_vel * dir_s
+        let dir_s2: f64 = if c.direction >= 0 { 1.0 } else { -1.0 }
+        let v_right_in_car = c.lat_vel * dir_s2
         c.steer_deg = std.f64.clamp(-std.f64.atan2(v_right_in_car, std.f64.max(c.speed, 3.0)) * 180.0 / std.f64.PI * 1.4, -28.0, 28.0)
 
-        c.route_dist += dir_s * c.speed * dt
+        c.route_dist += dir_s2 * c.speed * dt
 
-        // Deadlock detection & recovery
-        if c.speed < 0.35 && !waiting_at_red {
+        // Deadlock detection & recovery (do not recycle cars legitimately yielding)
+        if c.speed < 0.35 && !waiting_at_line && !waiting_at_box {
             c.stuck_timer += dt
-            if c.stuck_timer > 6.5 {
+            if c.stuck_timer > 8.0 {
                 c.stuck_timer = 0.0
                 let d_bus = std.f64.abs(c.route_dist - bus_rdist)
                 if d_bus > 85.0 {
@@ -2036,10 +2136,12 @@ pub fn update_traffic(
                     cars[i] = c
                     continue
                 } else {
-                    let alt_lane: f64 = if c.direction > 0 {
-                        if std.f64.abs(c.lane_offset - 4.8) < 1.0 { 2.0 } else { 4.8 }
+                    let alt_lane = if c.direction > 0 {
+                        if std.f64.abs(c.lane_offset - 4.8) < 1.2 { 2.0 } else { 4.8 }
+                    } else if std.f64.abs(c.lane_offset + 5.0) < 1.2 {
+                        -2.2
                     } else {
-                        if std.f64.abs(c.lane_offset - (-5.0)) < 1.0 { -2.2 } else { -5.0 }
+                        -5.0
                     }
                     c.ai_mode = AI_MODE_LANE_CHANGE
                     c.target_lane = alt_lane
@@ -2052,8 +2154,8 @@ pub fn update_traffic(
         }
 
         // Recycle vehicles out of active window around bus
-        let out_behind = c.route_dist < bus_rdist - 140.0 || c.route_dist < 8.0
-        let out_ahead = c.route_dist > bus_rdist + 290.0 || c.route_dist > total_len - 8.0
+        let out_behind = c.route_dist < bus_rdist - 145.0 || c.route_dist < 8.0
+        let out_ahead = c.route_dist > bus_rdist + 300.0 || c.route_dist > total_len - 8.0
         if out_behind || out_ahead {
             let prefer_ahead = out_behind || c.direction < 0
             recycle_car_to_window(mut c, i, route, total_len, bus, bus_rdist, cars, parked, junctions, sim_time, prefer_ahead)

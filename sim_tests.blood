@@ -1519,3 +1519,128 @@ test "junction-mode cars stay in junction modes after collisions and main cars y
     let _t2 = update_traffic(mut pair, route, 400.0, bus, parked, tlights, stops, crosswalks, junctions, 1.0, 13.0, false, 0.2)
     assert pair[0].speed < 12.0
 }
+
+
+test "waiting cross-street car never deadlocks main corridor" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 500.0 0\n")?
+    let parked: Vec<ParkedCar> = []
+    let tlights: Vec<TrafficLight> = []
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = [
+        TrafficJunction {
+            route_dist: 100.0,
+            x: 0.0,
+            y: 100.0,
+            z: 100.0,
+            main_fx: 0.0,
+            main_fz: 1.0,
+            cross_fx: 1.0,
+            cross_fz: 0.0,
+            arm_len: 34.0,
+            has_signal: false,
+            tlight_idx: 0,
+            has_left_arm: true,
+            has_right_arm: true,
+        },
+    ]
+    let bus = make_bus_state(4.2, 100.0, 20.0, 0.0)
+    bus.route_dist = 20.0
+    bus.speed = 0.0
+    let src = init_traffic(route, 500.0, bus, parked, 13.0)
+
+    let main_car = src[0]
+    main_car.active = true
+    main_car.ai_mode = AI_MODE_CRUISE
+    main_car.vehicle_type = 1
+    main_car.direction = 1
+    main_car.route_dist = 70.0
+    main_car.lane_offset = 2.0
+    main_car.target_lane = 2.0
+    main_car.base_lane = 2.0
+    main_car.speed = 10.0
+    main_car.target_speed = 10.0
+    main_car.lat_vel = 0.0
+    main_car.x = 2.0
+    main_car.y = 100.0
+    main_car.z = 70.0
+
+    let cross = src[1]
+    cross.active = true
+    cross.ai_mode = AI_MODE_CROSS_STRAIGHT
+    cross.vehicle_type = 1
+    cross.junction_idx = 0
+    cross.cross_dir = 1.0
+    cross.cross_s = -11.6
+    cross.speed = 0.0
+    cross.target_speed = 10.0
+    cross.x = -11.6
+    cross.y = 100.0
+    cross.z = 102.0
+
+    let cars: Vec<TrafficCar> = []
+    cars.push(main_car)
+    cars.push(cross)
+
+    for step in 0..80 {
+        let _tev = update_traffic(mut cars, route, 500.0, bus, parked, tlights, stops, crosswalks, junctions, step.to_f64() * 0.05, 13.0, false, 0.05)
+    }
+    // Main corridor must have driven past the junction; it must not wait for a car parked at the stop line
+    assert cars[0].ai_mode != AI_MODE_CROSS_STRAIGHT
+    assert cars[0].route_dist > 105.0
+    // Cross car was given a chance to enter after the mains cleared (or waits for a new safe gap)
+    assert cars[1].ai_mode == AI_MODE_CROSS_STRAIGHT || cars[1].ai_mode == AI_MODE_CRUISE
+}
+
+test "real-world 41AT traffic keeps moving without piling up" {
+    provide { std.sys.Host } {
+        let world = load_world_data()?
+        let total_len = world.total_length
+        let parked = generate_parked_cars(world.route, world.stops)
+        let tlights: Vec<TrafficLight> = if world.osm_tlights.len() > 0 {
+            let out_tl: Vec<TrafficLight> = []
+            for i in 0..world.osm_tlights.len() {
+                out_tl.push(world.osm_tlights[i])
+            }
+            out_tl
+        } else {
+            generate_traffic_lights(world.route, world.stops)
+        }
+        let junctions = build_traffic_junctions(world.route, world.side_roads, tlights)
+        let bus = make_bus_state(-2.4, 0.0, 0.0, 0.0)
+        let pose = sample_route_at_dist(world.route, 50.0, 0)
+        bus.x = pose.x + (-pose.fz) * 4.5
+        bus.y = pose.y
+        bus.z = pose.z + pose.fx * 4.5
+        bus.yaw = std.f64.atan2(pose.fx, pose.fz)
+        bus.route_dist = 50.0
+        bus.speed = 0.0
+        let cars = init_traffic(world.route, total_len, bus, parked, 17.2)
+        for tick in 0..800 {
+            let sim_t = tick.to_f64() * 0.05
+            let bus_rd = 50.0 + sim_t * 9.0
+            let bp = sample_route_at_dist(world.route, std.f64.min(total_len - 20.0, bus_rd), bus.seg_idx)
+            bus.x = bp.x + (-bp.fz) * 2.4
+            bus.y = bp.y
+            bus.z = bp.z + bp.fx * 2.4
+            bus.yaw = std.f64.atan2(bp.fx, bp.fz)
+            bus.route_dist = std.f64.min(total_len - 20.0, bus_rd)
+            bus.seg_idx = bp.seg_idx
+            bus.speed = 9.0
+            let _tev = update_traffic(mut cars, world.route, total_len, bus, parked, tlights, world.stops, world.osm_crosswalks, junctions, sim_t, 17.2, false, 0.05)
+        }
+        let active: i32 = 0
+        let moving: i32 = 0
+        let hazard: i32 = 0
+        for i in 0..cars.len() {
+            let c = cars[i]
+            if !c.active { continue }
+            active += 1
+            if c.speed > 1.0 { moving += 1 }
+            if c.ai_mode == AI_MODE_INCIDENT_HAZARD { hazard += 1 }
+        }
+        assert active > 30
+        assert moving * 100 >= active * 70
+        assert hazard <= 2
+    }
+}
