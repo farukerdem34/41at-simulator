@@ -6,6 +6,7 @@ export class InputController {
   private mouseDy = 0;
   private enabled = false;
   private aiDebugEnabled = false;
+  private retroMode = false;
 
   constructor(targetEl: HTMLElement) {
     window.addEventListener('keydown', (e) => {
@@ -19,7 +20,8 @@ export class InputController {
         e.code === 'ArrowRight' ||
         e.code === 'F1' ||
         e.code === 'F2' ||
-        e.code === 'F3'
+        e.code === 'F3' ||
+        e.code === 'F4'
       ) {
         e.preventDefault();
       }
@@ -38,6 +40,7 @@ export class InputController {
         else if (e.code === 'F1' || e.code === 'KeyU') this.edgeMask |= 1 << 10;
         else if (e.code === 'F2' || e.key === '?') this.edgeMask |= 1 << 11;
         else if (e.code === 'F3') this.aiDebugEnabled = !this.aiDebugEnabled;
+        else if (e.code === 'KeyG' || e.code === 'F4') this.retroMode = !this.retroMode;
       }
 
       this.held.add(e.code);
@@ -109,5 +112,13 @@ export class InputController {
 
   isAiDebugEnabled(): boolean {
     return this.aiDebugEnabled;
+  }
+
+  isRetroMode(): boolean {
+    return this.retroMode;
+  }
+
+  toggleRetroMode(): void {
+    this.retroMode = !this.retroMode;
   }
 }

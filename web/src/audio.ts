@@ -14,10 +14,13 @@ function createBitcrusherCurve(bits = 6): Float32Array<ArrayBuffer> {
 export class RetroAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private crusher: WaveShaperNode | null = null;
+  private warmthFilter: BiquadFilterNode | null = null;
   private engineSource: AudioBufferSourceNode | null = null;
   private engineGain: GainNode | null = null;
   private buffers: Record<string, AudioBuffer> = {};
   private ready = false;
+  private retroMode = false;
   private thudPlayingUntil = 0;
   private npcHornPlayingUntil = 0;
 
@@ -26,21 +29,19 @@ export class RetroAudioEngine {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
 
-      // Lo-fi 8-bit master stage: gentle lowpass warmth + 6-bit step quantizer
-      const crusher = this.ctx.createWaveShaper();
-      crusher.curve = createBitcrusherCurve(6);
-      crusher.oversample = 'none';
+      // Master stage: clean warm analog in modern mode, 6-bit lo-fi crusher in retro mode
+      this.crusher = this.ctx.createWaveShaper();
+      this.crusher.curve = createBitcrusherCurve(6);
+      this.crusher.oversample = 'none';
 
-      const warmthFilter = this.ctx.createBiquadFilter();
-      warmthFilter.type = 'lowpass';
-      warmthFilter.frequency.value = 5400;
+      this.warmthFilter = this.ctx.createBiquadFilter();
+      this.warmthFilter.type = 'lowpass';
+      this.warmthFilter.frequency.value = this.retroMode ? 5400 : 14000;
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.72;
 
-      this.masterGain.connect(crusher);
-      crusher.connect(warmthFilter);
-      warmthFilter.connect(this.ctx.destination);
+      this.applyAudioRouting();
     }
 
     if (this.ctx.state === 'suspended') {
@@ -51,6 +52,42 @@ export class RetroAudioEngine {
       this.ready = true;
       await this.loadAllBuffers();
       this.startEngineLoop();
+    }
+  }
+
+  setRetroMode(enabled: boolean): void {
+    if (this.retroMode === enabled) return;
+    this.retroMode = enabled;
+    this.applyAudioRouting();
+  }
+
+  private applyAudioRouting(): void {
+    if (!this.ctx || !this.masterGain || !this.crusher || !this.warmthFilter) return;
+    try {
+      this.masterGain.disconnect();
+    } catch {
+      // Ignore if not yet connected
+    }
+    try {
+      this.crusher.disconnect();
+    } catch {
+      // Ignore if not yet connected
+    }
+    try {
+      this.warmthFilter.disconnect();
+    } catch {
+      // Ignore if not yet connected
+    }
+
+    if (this.retroMode) {
+      this.warmthFilter.frequency.value = 5400;
+      this.masterGain.connect(this.crusher);
+      this.crusher.connect(this.warmthFilter);
+      this.warmthFilter.connect(this.ctx.destination);
+    } else {
+      this.warmthFilter.frequency.value = 14000;
+      this.masterGain.connect(this.warmthFilter);
+      this.warmthFilter.connect(this.ctx.destination);
     }
   }
 

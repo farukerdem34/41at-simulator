@@ -25,15 +25,51 @@ async function bootstrap(): Promise<void> {
 
   const renderer = new THREE.WebGLRenderer({
     canvas: glCanvas,
-    antialias: false,
+    antialias: true,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(1);
-  renderer.setSize(RETRO_WIDTH, RETRO_HEIGHT, false);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.NoToneMapping;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(72, RETRO_WIDTH / RETRO_HEIGHT, 0.15, 1600);
-  const post = new RetroPostPipeline();
+  const camera = new THREE.PerspectiveCamera(
+    72,
+    Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
+    0.15,
+    1600,
+  );
+  const initialDpr = Math.min(window.devicePixelRatio || 1, 2);
+  const post = new RetroPostPipeline(
+    Math.max(1, Math.floor(window.innerWidth * initialDpr)),
+    Math.max(1, Math.floor(window.innerHeight * initialDpr)),
+  );
+
+  let lastAppliedRetro: boolean | null = null;
+  const syncViewport = (retro: boolean): void => {
+    glCanvas.classList.toggle('retro-pixelated', retro);
+    hudCanvas.classList.toggle('retro-pixelated', retro);
+    if (retro) {
+      renderer.setPixelRatio(1);
+      renderer.setSize(RETRO_WIDTH, RETRO_HEIGHT, false);
+      camera.aspect = RETRO_WIDTH / RETRO_HEIGHT;
+      camera.updateProjectionMatrix();
+    } else {
+      const vw = Math.max(1, window.innerWidth);
+      const vh = Math.max(1, window.innerHeight);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(vw, vh, false);
+      post.resize(Math.floor(vw * dpr), Math.floor(vh * dpr));
+      camera.aspect = vw / vh;
+      camera.updateProjectionMatrix();
+    }
+    lastAppliedRetro = retro;
+  };
+  syncViewport(false);
+  window.addEventListener('resize', () => {
+    syncViewport(input.isRetroMode());
+  });
 
   const hud = new RetroHudRenderer(hudCanvas);
   const input = new InputController(glCanvas);
@@ -147,6 +183,12 @@ async function bootstrap(): Promise<void> {
       lastTs = now;
 
       const inp = input.consumeFrameInput();
+      const retro = input.isRetroMode();
+      if (retro !== lastAppliedRetro) {
+        post.setRetroMode(retro);
+        audio.setRetroMode(retro);
+        syncViewport(retro);
+      }
       const state = activeBridge.step(dt, inp.inputBits, inp.edgeBits, inp.mouseDx, inp.mouseDy);
 
       audio.update(state.audioEvents, state.engPitch, state.engVol);
