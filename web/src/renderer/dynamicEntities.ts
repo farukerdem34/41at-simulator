@@ -10,9 +10,9 @@ import {
 } from './npcModels.ts';
 
 interface TrafficLightMesh {
-  redMat: THREE.MeshBasicMaterial;
-  yelMat: THREE.MeshBasicMaterial;
-  grnMat: THREE.MeshBasicMaterial;
+  redMat: THREE.MeshStandardMaterial;
+  yelMat: THREE.MeshStandardMaterial;
+  grnMat: THREE.MeshStandardMaterial;
   routeDist: number;
   phaseOffset: number;
 }
@@ -49,8 +49,8 @@ export class DynamicEntitiesManager {
     scene.add(this.rootGroup);
 
     // Traffic Lights
-    const poleMat = new THREE.MeshBasicMaterial({ color: 0x3e4248 });
-    const housingMat = new THREE.MeshBasicMaterial({ color: 0x1c1e22 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x3e4248, roughness: 0.65, metalness: 0.25 });
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.7, metalness: 0.15 });
     for (let i = 0; i < world.tlights.length; i += 6) {
       const x = world.tlights[i];
       const y = world.tlights[i + 1];
@@ -65,19 +65,38 @@ export class DynamicEntitiesManager {
 
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 5.4, 6), poleMat);
       pole.position.y = 2.7;
+      pole.castShadow = true;
+      pole.receiveShadow = true;
       g.add(pole);
 
       const arm = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 0.14), poleMat);
       arm.position.set(1.6, 5.2, 0);
+      arm.castShadow = true;
       g.add(arm);
 
       const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.15, 0.32), housingMat);
       housing.position.set(2.6, 4.95, 0);
+      housing.castShadow = true;
       g.add(housing);
 
-      const redMat = new THREE.MeshBasicMaterial({ color: 0x441616 });
-      const yelMat = new THREE.MeshBasicMaterial({ color: 0x443412 });
-      const grnMat = new THREE.MeshBasicMaterial({ color: 0x143e20 });
+      const redMat = new THREE.MeshStandardMaterial({
+        color: 0x441616,
+        emissive: 0xff2d28,
+        emissiveIntensity: 0,
+        roughness: 0.3,
+      });
+      const yelMat = new THREE.MeshStandardMaterial({
+        color: 0x443412,
+        emissive: 0xffc319,
+        emissiveIntensity: 0,
+        roughness: 0.3,
+      });
+      const grnMat = new THREE.MeshStandardMaterial({
+        color: 0x143e20,
+        emissive: 0x2de85f,
+        emissiveIntensity: 0,
+        roughness: 0.3,
+      });
 
       const lensGeo = new THREE.BoxGeometry(0.22, 0.22, 0.05);
       const redLens = new THREE.Mesh(lensGeo, redMat);
@@ -197,8 +216,11 @@ export class DynamicEntitiesManager {
       const tl = this.tlightList[i];
       const phase = i < tlightPhases.length ? Math.round(tlightPhases[i]) : 0;
       tl.redMat.color.setHex(phase === 2 ? 0xff2d28 : 0x441616);
+      tl.redMat.emissiveIntensity = phase === 2 ? 2.4 : 0;
       tl.yelMat.color.setHex(phase === 1 ? 0xffc319 : 0x443412);
+      tl.yelMat.emissiveIntensity = phase === 1 ? 2.4 : 0;
       tl.grnMat.color.setHex(phase === 0 ? 0x2de85f : 0x143e20);
+      tl.grnMat.emissiveIntensity = phase === 0 ? 2.4 : 0;
     }
 
     // 2. Active stop bay & beacon
@@ -280,9 +302,13 @@ export class DynamicEntitiesManager {
         vm.bodyMat.color.setHex(CAR_COLORS[Math.abs(cidx) % CAR_COLORS.length]);
       }
       vm.headMat.color.setHex(flashing ? 0xffffff : headlightsOn ? 0xfff8cd : 0xc3c8cd);
+      vm.headMat.emissiveIntensity = flashing ? 2.2 : headlightsOn ? 1.6 : 0;
       vm.brakeMat.color.setHex(braking ? 0xff2020 : 0x871818);
+      vm.brakeMat.emissiveIntensity = braking ? 2.0 : headlightsOn ? 0.55 : 0;
       vm.leftBlinkerMat.color.setHex(leftBlink ? 0xffa61a : 0x4a3110);
+      vm.leftBlinkerMat.emissiveIntensity = leftBlink ? 1.8 : 0;
       vm.rightBlinkerMat.color.setHex(rightBlink ? 0xffa61a : 0x4a3110);
+      vm.rightBlinkerMat.emissiveIntensity = rightBlink ? 1.8 : 0;
       updateVehicleWheels(vm, speed, dt, steerRad);
 
       const nearLights = dx * dx + dz * dz <= 140 * 140;

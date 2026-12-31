@@ -558,11 +558,11 @@ function buildTruck(): Omit<VehicleTemplate, 'wheelGeo' | 'wheelPositions'> {
 
 export interface VehicleHandles {
   group: THREE.Group;
-  bodyMat: THREE.MeshBasicMaterial;
-  headMat: THREE.MeshBasicMaterial;
-  brakeMat: THREE.MeshBasicMaterial;
-  leftBlinkerMat: THREE.MeshBasicMaterial;
-  rightBlinkerMat: THREE.MeshBasicMaterial;
+  bodyMat: THREE.MeshStandardMaterial;
+  headMat: THREE.MeshStandardMaterial;
+  brakeMat: THREE.MeshStandardMaterial;
+  leftBlinkerMat: THREE.MeshStandardMaterial;
+  rightBlinkerMat: THREE.MeshStandardMaterial;
   wheels: THREE.Mesh[];
   steerPivots: THREE.Group[];
   wheelRadius: number;
@@ -575,7 +575,7 @@ export interface PedHandles {
   group: THREE.Group;
   bodyGroup: THREE.Group;
   headPivot: THREE.Group;
-  coatMat: THREE.MeshBasicMaterial;
+  coatMat: THREE.MeshStandardMaterial;
   leftHip: THREE.Group;
   rightHip: THREE.Group;
   leftKnee: THREE.Group;
@@ -662,8 +662,16 @@ export function updateVehicleWheels(handles: VehicleHandles, speed: number, dt: 
 }
 
 export class NpcModelFactory {
-  private readonly detailMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-  private readonly wheelMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  private readonly detailMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.52,
+    metalness: 0.12,
+  });
+  private readonly wheelMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.85,
+    metalness: 0.05,
+  });
   private readonly templates = new Map<number, VehicleTemplate>();
   private pedCounter = 0;
 
@@ -754,14 +762,44 @@ export class NpcModelFactory {
     const group = new THREE.Group();
     group.rotation.order = 'YXZ';
 
-    const bodyMat = new THREE.MeshBasicMaterial({ color: spec.bodyColor, vertexColors: true });
-    const headMat = new THREE.MeshBasicMaterial({ color: 0xfff8cd });
-    const brakeMat = new THREE.MeshBasicMaterial({ color: 0x871818 });
-    const leftBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x4a3110 });
-    const rightBlinkerMat = new THREE.MeshBasicMaterial({ color: 0x4a3110 });
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: spec.bodyColor,
+      vertexColors: true,
+      roughness: 0.38,
+      metalness: 0.14,
+    });
+    const headMat = new THREE.MeshStandardMaterial({
+      color: 0xfff8cd,
+      emissive: 0xfff2b2,
+      emissiveIntensity: 0,
+      roughness: 0.25,
+    });
+    const brakeMat = new THREE.MeshStandardMaterial({
+      color: 0x871818,
+      emissive: 0xff2020,
+      emissiveIntensity: 0,
+      roughness: 0.3,
+    });
+    const leftBlinkerMat = new THREE.MeshStandardMaterial({
+      color: 0x4a3110,
+      emissive: 0xffa61a,
+      emissiveIntensity: 0,
+      roughness: 0.3,
+    });
+    const rightBlinkerMat = new THREE.MeshStandardMaterial({
+      color: 0x4a3110,
+      emissive: 0xffa61a,
+      emissiveIntensity: 0,
+      roughness: 0.3,
+    });
 
-    group.add(new THREE.Mesh(tpl.bodyGeo, bodyMat));
-    group.add(new THREE.Mesh(tpl.detailGeo, this.detailMat));
+    const bodyMesh = new THREE.Mesh(tpl.bodyGeo, bodyMat);
+    bodyMesh.castShadow = true;
+    bodyMesh.receiveShadow = true;
+    const detailMesh = new THREE.Mesh(tpl.detailGeo, this.detailMat);
+    detailMesh.castShadow = true;
+    detailMesh.receiveShadow = true;
+    group.add(bodyMesh, detailMesh);
     group.add(new THREE.Mesh(tpl.headGeo, headMat));
     group.add(new THREE.Mesh(tpl.tailGeo, brakeMat));
     group.add(new THREE.Mesh(tpl.leftBlinkerGeo, leftBlinkerMat));
@@ -771,6 +809,8 @@ export class NpcModelFactory {
     const steerPivots: THREE.Group[] = [];
     for (const wp of tpl.wheelPositions) {
       const wheel = new THREE.Mesh(tpl.wheelGeo, this.wheelMat);
+      wheel.castShadow = true;
+      wheel.receiveShadow = true;
       if (wp.front) {
         const pivot = new THREE.Group();
         pivot.position.set(wp.x, wp.y, wp.z);
@@ -839,13 +879,21 @@ export class NpcModelFactory {
     const bodyGroup = new THREE.Group();
     group.add(bodyGroup);
 
-    const coatMat = new THREE.MeshBasicMaterial({ color: 0x2a4062, vertexColors: true });
+    const coatMat = new THREE.MeshStandardMaterial({
+      color: 0x2a4062,
+      vertexColors: true,
+      roughness: 0.86,
+      metalness: 0.02,
+    });
     const torso = new THREE.Mesh(this.pedTorsoGeo, coatMat);
+    torso.castShadow = true;
+    torso.receiveShadow = true;
     bodyGroup.add(torso);
 
     const headPivot = new THREE.Group();
     headPivot.position.set(0, 1.47, 0);
     const head = new THREE.Mesh(this.pedHeadGeo, this.detailMat);
+    head.castShadow = true;
     headPivot.add(head);
     bodyGroup.add(headPivot);
 
@@ -855,30 +903,40 @@ export class NpcModelFactory {
     const leftHip = new THREE.Group();
     leftHip.position.set(0.095, 0.88, 0);
     const leftThigh = new THREE.Mesh(thighGeo, this.detailMat);
+    leftThigh.castShadow = true;
     leftHip.add(leftThigh);
     const leftKnee = new THREE.Group();
     leftKnee.position.set(0, -0.42, 0);
-    leftKnee.add(new THREE.Mesh(shinGeo, this.detailMat));
+    const leftShin = new THREE.Mesh(shinGeo, this.detailMat);
+    leftShin.castShadow = true;
+    leftKnee.add(leftShin);
     leftHip.add(leftKnee);
     bodyGroup.add(leftHip);
 
     const rightHip = new THREE.Group();
     rightHip.position.set(-0.095, 0.88, 0);
     const rightThigh = new THREE.Mesh(thighGeo, this.detailMat);
+    rightThigh.castShadow = true;
     rightHip.add(rightThigh);
     const rightKnee = new THREE.Group();
     rightKnee.position.set(0, -0.42, 0);
-    rightKnee.add(new THREE.Mesh(shinGeo, this.detailMat));
+    const rightShin = new THREE.Mesh(shinGeo, this.detailMat);
+    rightShin.castShadow = true;
+    rightKnee.add(rightShin);
     rightHip.add(rightKnee);
     bodyGroup.add(rightHip);
 
     const makeArm = (side: number): { shoulder: THREE.Group; elbow: THREE.Group } => {
       const shoulder = new THREE.Group();
       shoulder.position.set(0.25 * side, 1.37, 0);
-      shoulder.add(new THREE.Mesh(this.pedUpperArmGeo, coatMat));
+      const upper = new THREE.Mesh(this.pedUpperArmGeo, coatMat);
+      upper.castShadow = true;
+      shoulder.add(upper);
       const elbow = new THREE.Group();
       elbow.position.set(0, -0.28, 0);
-      elbow.add(new THREE.Mesh(this.pedForearmGeo, coatMat));
+      const forearm = new THREE.Mesh(this.pedForearmGeo, coatMat);
+      forearm.castShadow = true;
+      elbow.add(forearm);
       shoulder.add(elbow);
       bodyGroup.add(shoulder);
       return { shoulder, elbow };

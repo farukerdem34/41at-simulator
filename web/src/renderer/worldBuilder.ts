@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { type FrameState, ROUTE_STRIDE, type StaticWorldBuffers } from '../wasm/bridge.ts';
+import { getProceduralTextures } from './proceduralTextures.ts';
 
 class GeometryBuilder {
   private readonly pos: number[] = [];
@@ -80,14 +81,17 @@ class GeometryBuilder {
     r4: number,
     g4: number,
     b4: number,
+    nx = 0,
+    ny = 1,
+    nz = 0,
   ): void {
     this.pos.push(x1, y1, z1, x2, y2, z2, x3, y3, z3);
     this.col.push(r1, g1, b1, r2, g2, b2, r3, g3, b3);
-    this.norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    this.norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
 
     this.pos.push(x1, y1, z1, x3, y3, z3, x4, y4, z4);
     this.col.push(r1, g1, b1, r3, g3, b3, r4, g4, b4);
-    this.norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    this.norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
   }
 
   pushBox(
@@ -256,12 +260,35 @@ class GeometryBuilder {
     }
   }
 
-  toGeometry(): THREE.BufferGeometry | null {
+  toGeometry(uvScale = 0.12): THREE.BufferGeometry | null {
     if (this.pos.length === 0) return null;
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     geom.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     geom.setAttribute('normal', new THREE.Float32BufferAttribute(this.norm, 3));
+
+    const vCount = this.pos.length / 3;
+    const uvs = new Float32Array(vCount * 2);
+    for (let i = 0; i < vCount; i++) {
+      const pi = i * 3;
+      const x = this.pos[pi];
+      const y = this.pos[pi + 1];
+      const z = this.pos[pi + 2];
+      const nx = Math.abs(this.norm[pi]);
+      const ny = Math.abs(this.norm[pi + 1]);
+      const nz = Math.abs(this.norm[pi + 2]);
+      if (ny > 0.6) {
+        uvs[i * 2] = x * uvScale;
+        uvs[i * 2 + 1] = z * uvScale;
+      } else if (nx > nz) {
+        uvs[i * 2] = z * uvScale;
+        uvs[i * 2 + 1] = y * uvScale;
+      } else {
+        uvs[i * 2] = x * uvScale;
+        uvs[i * 2 + 1] = y * uvScale;
+      }
+    }
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geom.computeBoundingSphere();
     return geom;
   }
@@ -288,8 +315,12 @@ interface DynamicPropHandles {
 export class WorldSceneManager {
   readonly group = new THREE.Group();
   private readonly fog: THREE.FogExp2;
-  private readonly baseMat: THREE.MeshBasicMaterial;
-  private readonly doubleMat: THREE.MeshBasicMaterial;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly terrainMat: THREE.MeshStandardMaterial;
+  private readonly roadMat: THREE.MeshStandardMaterial;
+  private readonly buildingMat: THREE.MeshStandardMaterial;
+  private readonly propMat: THREE.MeshStandardMaterial;
   private readonly valleyPlane: THREE.Mesh;
   private readonly skyMesh: THREE.Mesh;
   private readonly skyGeo: THREE.BufferGeometry;
@@ -304,23 +335,64 @@ export class WorldSceneManager {
     scene.fog = this.fog;
     scene.background = new THREE.Color(0xa4caec);
 
-    this.baseMat = new THREE.MeshBasicMaterial({
+    this.hemiLight = new THREE.HemisphereLight(0xb8d8ff, 0x564c40, 0.82);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.left = -75;
+    this.sunLight.shadow.camera.right = 75;
+    this.sunLight.shadow.camera.top = 75;
+    this.sunLight.shadow.camera.bottom = -75;
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 260;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.06;
+    this.group.add(this.hemiLight, this.sunLight, this.sunLight.target);
+
+    const textures = getProceduralTextures();
+    this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
+      map: textures.groundMap,
+      roughness: 0.94,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
       fog: true,
     });
-    this.doubleMat = new THREE.MeshBasicMaterial({
+    this.roadMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
+      map: textures.asphaltMap,
+      bumpMap: textures.asphaltBumpMap,
+      bumpScale: 0.06,
+      roughness: 0.84,
+      metalness: 0.04,
       side: THREE.DoubleSide,
+      fog: true,
+    });
+    this.buildingMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: textures.facadeMap,
+      bumpMap: textures.facadeBumpMap,
+      bumpScale: 0.05,
+      roughness: 0.86,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+      fog: true,
+    });
+    this.propMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.08,
       fog: true,
     });
 
     // Distant valley base plane following bus
     this.valleyPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(1800, 1800),
-      new THREE.MeshBasicMaterial({ color: 0x48663e, fog: true }),
+      new THREE.MeshStandardMaterial({ color: 0x48663e, roughness: 0.96, metalness: 0.0, fog: true }),
     );
     this.valleyPlane.rotation.x = -Math.PI / 2;
     this.valleyPlane.position.y = world.terrain.length > 0 ? -35 : -18;
+    this.valleyPlane.receiveShadow = true;
     this.group.add(this.valleyPlane);
 
     // Sky dome (no fog)
@@ -367,27 +439,36 @@ export class WorldSceneManager {
     this.group.add(this.starsGroup);
 
     // Static world geometries
-    this.addMesh(buildTerrainGeometry(world.terrain), this.baseMat);
-    this.addMesh(buildParkGeometry(world.parkTris), this.doubleMat);
+    this.addMesh(buildTerrainGeometry(world.terrain), this.terrainMat, false, true);
+    this.addMesh(buildParkGeometry(world.parkTris), this.terrainMat, false, true);
 
     const waterGeo = buildWaterGeometry(world.waterTris);
     const waterMesh = waterGeo
       ? new THREE.Mesh(
           waterGeo,
-          new THREE.MeshBasicMaterial({ color: 0x185476, side: THREE.DoubleSide, fog: true }),
+          new THREE.MeshStandardMaterial({
+            color: 0x1a5c7e,
+            roughness: 0.16,
+            metalness: 0.35,
+            side: THREE.DoubleSide,
+            fog: true,
+          }),
         )
       : null;
-    if (waterMesh) this.group.add(waterMesh);
+    if (waterMesh) {
+      waterMesh.receiveShadow = true;
+      this.group.add(waterMesh);
+    }
 
-    this.addMesh(buildMainRoadGeometry(world.route), this.doubleMat);
-    this.addMesh(buildSideRoadsGeometry(world.sideRoads), this.doubleMat);
+    this.addMesh(buildMainRoadGeometry(world.route), this.roadMat, false, true);
+    this.addMesh(buildSideRoadsGeometry(world.sideRoads), this.roadMat, false, true);
 
     const nightWinGeo = new GeometryBuilder();
     const bldGeo =
       world.polyBuildings.length > 0
         ? buildPolyBuildingsGeometry(world, nightWinGeo)
         : buildBoxBuildingsGeometry(world.boxBuildings);
-    this.addMesh(bldGeo, this.doubleMat);
+    this.addMesh(bldGeo, this.buildingMat, true, true);
 
     // Props & landmarks
     const lampBulbsGeo = new GeometryBuilder();
@@ -398,14 +479,14 @@ export class WorldSceneManager {
     let ferryGroup: THREE.Group | null = null;
     let ferrySpanZ = 180;
 
-    this.addMesh(buildStopsGeometry(world.stops, world.route), this.baseMat);
-    this.addMesh(buildLampsGeometry(world.lamps, lampBulbsGeo, lampPoolsGeo), this.baseMat);
-    this.addMesh(buildTreesGeometry(world.trees), this.baseMat);
-    this.addMesh(buildCrosswalksGeometry(world.crosswalks, world.tlights), this.baseMat);
-    this.addMesh(buildHistoricWallsGeometry(world.osmWalls, world.lmWalls), this.baseMat);
-    this.addMesh(buildParkedCarsGeometry(world.parkedCars, parkedHazardsGeo), this.baseMat);
-    this.addMesh(buildSkyscrapersGeometry(world.lmSkyscrapers, nightWinGeo), this.baseMat);
-    this.addMesh(buildGantriesGeometry(world.lmGantries), this.baseMat);
+    this.addMesh(buildStopsGeometry(world.stops, world.route), this.propMat, true, true);
+    this.addMesh(buildLampsGeometry(world.lamps, lampBulbsGeo, lampPoolsGeo), this.propMat, true, true);
+    this.addMesh(buildTreesGeometry(world.trees), this.propMat, true, true);
+    this.addMesh(buildCrosswalksGeometry(world.crosswalks, world.tlights), this.roadMat, false, true);
+    this.addMesh(buildHistoricWallsGeometry(world.osmWalls, world.lmWalls), this.propMat, true, true);
+    this.addMesh(buildParkedCarsGeometry(world.parkedCars, parkedHazardsGeo), this.propMat, true, true);
+    this.addMesh(buildSkyscrapersGeometry(world.lmSkyscrapers, nightWinGeo), this.buildingMat, true, true);
+    this.addMesh(buildGantriesGeometry(world.lmGantries), this.propMat, true, true);
 
     // Animated landmark extras (aviation beacons, flags, Halic ferry)
     for (let i = 0; i < world.lmSkyscrapers.length; i += 7) {
@@ -425,8 +506,8 @@ export class WorldSceneManager {
 
     const flagPoleGeo = new GeometryBuilder();
     const stripGeo = new THREE.BoxGeometry(0.60, 2.2, 0.06);
-    const redFlagMat = new THREE.MeshBasicMaterial({ color: 0xdc161e, fog: true });
-    const whiteFlagMat = new THREE.MeshBasicMaterial({ color: 0xf8f8fa, fog: true });
+    const redFlagMat = new THREE.MeshStandardMaterial({ color: 0xdc161e, roughness: 0.8, fog: true });
+    const whiteFlagMat = new THREE.MeshStandardMaterial({ color: 0xf8f8fa, roughness: 0.8, fog: true });
     for (let i = 0; i < world.lmFlags.length; i += 4) {
       const x = world.lmFlags[i];
       const y = world.lmFlags[i + 1];
@@ -437,6 +518,7 @@ export class WorldSceneManager {
       for (let k = 0; k < 6; k++) {
         const ox = 0.35 + k * 0.58;
         const m = new THREE.Mesh(stripGeo, redFlagMat);
+        m.castShadow = true;
         m.position.set(x + ox, fy, z);
         if (k === 1) {
           const crescent = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.68, 0.08), whiteFlagMat);
@@ -450,7 +532,7 @@ export class WorldSceneManager {
         flagStrips.push({ mesh: m, baseZ: z, idx: k });
       }
     }
-    this.addMesh(flagPoleGeo.toGeometry(), this.baseMat);
+    this.addMesh(flagPoleGeo.toGeometry(), this.propMat, true, true);
 
     // Halic ferry + water zone
     if (world.lmWaters.length >= 6) {
@@ -468,9 +550,10 @@ export class WorldSceneManager {
 
       const surface = new THREE.Mesh(
         new THREE.PlaneGeometry(spanX, spanZ),
-        new THREE.MeshBasicMaterial({ color: 0x1c5676, fog: true }),
+        new THREE.MeshStandardMaterial({ color: 0x1c5676, roughness: 0.16, metalness: 0.35, fog: true }),
       );
       surface.rotation.x = -Math.PI / 2;
+      surface.receiveShadow = true;
       hzGroup.add(surface);
 
       const ferry = buildFerryMesh();
@@ -526,9 +609,17 @@ export class WorldSceneManager {
     scene.add(this.group);
   }
 
-  private addMesh(geo: THREE.BufferGeometry | null, mat: THREE.Material): void {
+  private addMesh(
+    geo: THREE.BufferGeometry | null,
+    mat: THREE.Material,
+    castShadow = false,
+    receiveShadow = true,
+  ): void {
     if (geo) {
-      this.group.add(new THREE.Mesh(geo, mat));
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      this.group.add(mesh);
     }
   }
 
@@ -557,18 +648,63 @@ export class WorldSceneManager {
     this.fog.density = 1.0 / fogDist;
     scene.background = fogColor;
 
-    // Tint world geometry by sunFactor & warmth to match apply_atmo_color
+    // Keep PBR tint multipliers for unlit accent props (water, valley, lamps)
     const tintR = Math.min(1.0, state.sunFactor * (1.0 + state.warmth * 0.14));
     const tintG = Math.min(1.0, state.sunFactor * (1.0 + state.warmth * 0.03));
     const tintB = Math.min(1.0, state.sunFactor * (1.0 - state.warmth * 0.10));
-    this.baseMat.color.setRGB(tintR, tintG, tintB);
-    this.doubleMat.color.setRGB(tintR, tintG, tintB);
 
-    const vMat = this.valleyPlane.material as THREE.MeshBasicMaterial;
-    const gr = ((state.isWet ? 54 : 72) * state.sunFactor) / 255;
-    const gg = ((state.isWet ? 74 : 102) * state.sunFactor) / 255;
-    const gb = ((state.isWet ? 50 : 62) * state.sunFactor) / 255;
-    vMat.color.setRGB(gr, gg, gb);
+    // Update road wetness response (dry matte asphalt vs. glossy rain reflections)
+    if (state.isWet) {
+      this.roadMat.roughness = 0.24;
+      this.roadMat.metalness = 0.22;
+      this.roadMat.color.setHex(0xdfe6ee);
+    } else {
+      this.roadMat.roughness = 0.84;
+      this.roadMat.metalness = 0.04;
+      this.roadMat.color.setHex(0xffffff);
+    }
+
+    // Update DirectionalLight (Sun or Moon) following the bus on snapped texel grid
+    const snap = 0.5;
+    const tx = Math.round(state.busX / snap) * snap;
+    const ty = Math.round(state.busY / snap) * snap;
+    const tz = Math.round(state.busZ / snap) * snap;
+    this.sunLight.target.position.set(tx, ty, tz);
+    this.sunLight.target.updateMatrixWorld();
+
+    if (state.nightFactor > 0.55) {
+      const dir = new THREE.Vector3(-0.52, 0.62, -0.45).normalize();
+      this.sunLight.position.set(tx + dir.x * 110, ty + dir.y * 110, tz + dir.z * 110);
+      this.sunLight.color.setHex(0x88aae8);
+      this.sunLight.intensity = 0.36;
+      this.hemiLight.color.setHex(0x3a4d74);
+      this.hemiLight.groundColor.setHex(0x362a1d);
+      this.hemiLight.intensity = 0.45;
+    } else {
+      const elev = Math.max(0.22, Math.sin(Math.max(-0.2, Math.min(1.4, state.sunElev))));
+      const horiz = Math.cos(Math.asin(Math.min(0.95, elev)));
+      const lx = Math.cos(state.sunAzim) * horiz;
+      const lz = Math.sin(state.sunAzim) * horiz;
+      this.sunLight.position.set(tx + lx * 110, ty + elev * 110, tz + lz * 110);
+      const wetScale = state.isWet ? 0.58 : 1.0;
+      const warmMix = Math.max(0, Math.min(1, state.warmth));
+      this.sunLight.color.setRGB(
+        1.0,
+        0.95 - warmMix * 0.28,
+        0.86 - warmMix * 0.48,
+      );
+      this.sunLight.intensity = (2.25 - state.nightFactor * 1.45) * wetScale;
+      this.hemiLight.color.setHex(state.isWet ? 0x8fa5bd : 0xb8d9ff);
+      this.hemiLight.groundColor.setHex(state.isWet ? 0x3e464d : 0x5c5042);
+      this.hemiLight.intensity = (0.82 - state.nightFactor * 0.35) * (state.isWet ? 0.9 : 1.0);
+    }
+
+    const vMat = this.valleyPlane.material as THREE.MeshStandardMaterial;
+    vMat.color.setRGB(
+      (state.isWet ? 54 : 72) / 255,
+      (state.isWet ? 74 : 102) / 255,
+      (state.isWet ? 50 : 62) / 255,
+    );
     this.valleyPlane.position.x = state.busX;
     this.valleyPlane.position.z = state.busZ;
 
@@ -628,10 +764,10 @@ export class WorldSceneManager {
     // Water subtle shimmer
     if (this.dyn.waterMesh) {
       const shimmer = 0.92 + 0.08 * Math.sin(state.simTime * 1.6);
-      (this.dyn.waterMesh.material as THREE.MeshBasicMaterial).color.setRGB(
-        (24 / 255) * shimmer * tintR,
-        (84 / 255) * shimmer * tintG,
-        (118 / 255) * shimmer * tintB,
+      (this.dyn.waterMesh.material as THREE.MeshStandardMaterial).color.setRGB(
+        (26 / 255) * shimmer,
+        (92 / 255) * shimmer,
+        (126 / 255) * shimmer,
       );
     }
 
@@ -1154,8 +1290,26 @@ function buildPolyBuildingsGeometry(
     r: number,
     g: number,
     b: number,
+    aoBot = 1.0,
+    aoTop = 1.0,
   ): void => {
-    target.pushQuad(x1, y0, z1, x1, y1, z1, x2, y1, z2, x2, y0, z2, r, g, b, nx, 0, nz);
+    if (aoBot >= 0.999 && aoTop >= 0.999) {
+      target.pushQuad(x1, y0, z1, x1, y1, z1, x2, y1, z2, x2, y0, z2, r, g, b, nx, 0, nz);
+    } else {
+      const rb = (r * aoBot) / 255;
+      const gbCol = (g * aoBot) / 255;
+      const bb = (b * aoBot) / 255;
+      const rt = (r * aoTop) / 255;
+      const gt = (g * aoTop) / 255;
+      const bt = (b * aoTop) / 255;
+      target.pushQuadVertCols(
+        x1, y0, z1, rb, gbCol, bb,
+        x1, y1, z1, rt, gt, bt,
+        x2, y1, z2, rt, gt, bt,
+        x2, y0, z2, rb, gbCol, bb,
+        nx, 0, nz,
+      );
+    }
   };
 
   for (let idx = 0; idx < pb.length; idx += 11) {
@@ -1188,7 +1342,7 @@ function buildPolyBuildingsGeometry(
       if (elen < 0.05) continue;
       const nx = dz / elen;
       const nz = -dx / elen;
-      const shade = 0.72 + 0.28 * Math.max(-0.45, nx * 0.52 + nz * 0.68);
+      const shade = 0.86 + 0.14 * Math.max(-0.45, nx * 0.52 + nz * 0.68);
 
       if (kind === 2) {
         const gr = colorIdx === 0 ? 58 : colorIdx === 1 ? 70 : 48;
@@ -1276,7 +1430,7 @@ function buildPolyBuildingsGeometry(
           }
         }
         const gfTop = baseY + Math.min(3.4, height * 0.3);
-        pushWallBand(gb, x1, z1, x2, z2, yBot, gfTop, nx, nz, clampU8(68 * shade), clampU8(74 * shade), clampU8(84 * shade));
+        pushWallBand(gb, x1, z1, x2, z2, yBot, gfTop, nx, nz, clampU8(68 * shade), clampU8(74 * shade), clampU8(84 * shade), 0.72, 1.0);
 
         let cur = gfTop;
         let fl = 0;
@@ -1622,7 +1776,13 @@ function buildFerryMesh(): THREE.Group {
   gb.pushCylinderY(0, 9.0, 2.0, 1.0, 1.0, 0.6, 8, 34, 36, 40);
   const geo = gb.toGeometry();
   if (geo) {
-    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: true })));
+    const hull = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0.12, fog: true }),
+    );
+    hull.castShadow = true;
+    hull.receiveShadow = true;
+    g.add(hull);
   }
   const wake = new THREE.Mesh(
     new THREE.PlaneGeometry(5.2, 24.0),

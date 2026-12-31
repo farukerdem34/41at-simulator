@@ -29,11 +29,37 @@ export class PlayerBusModel {
   private readonly doors: DoorHandles[] = [];
   private readonly leftWiper = new THREE.Group();
   private readonly rightWiper = new THREE.Group();
-  private readonly headMat = new THREE.MeshBasicMaterial({ color: 0xfff8cd });
-  private readonly brakeMat = new THREE.MeshBasicMaterial({ color: 0xe11c1c });
-  private readonly reverseMat = new THREE.MeshBasicMaterial({ color: 0x6a7078 });
-  private readonly leftIndicatorMat = new THREE.MeshBasicMaterial({ color: 0x4a3110 });
-  private readonly rightIndicatorMat = new THREE.MeshBasicMaterial({ color: 0x4a3110 });
+  private readonly headMat = new THREE.MeshStandardMaterial({
+    color: 0xfff8cd,
+    emissive: 0xfff2b2,
+    emissiveIntensity: 0,
+    roughness: 0.25,
+    metalness: 0.1,
+  });
+  private readonly brakeMat = new THREE.MeshStandardMaterial({
+    color: 0xe11c1c,
+    emissive: 0xff2820,
+    emissiveIntensity: 0,
+    roughness: 0.3,
+  });
+  private readonly reverseMat = new THREE.MeshStandardMaterial({
+    color: 0x6a7078,
+    emissive: 0xf2f4f6,
+    emissiveIntensity: 0,
+    roughness: 0.3,
+  });
+  private readonly leftIndicatorMat = new THREE.MeshStandardMaterial({
+    color: 0x4a3110,
+    emissive: 0xffa61a,
+    emissiveIntensity: 0,
+    roughness: 0.3,
+  });
+  private readonly rightIndicatorMat = new THREE.MeshStandardMaterial({
+    color: 0x4a3110,
+    emissive: 0xffa61a,
+    emissiveIntensity: 0,
+    roughness: 0.3,
+  });
   private readonly tailGlowMat = new THREE.SpriteMaterial({
     map: createGlowTexture(),
     color: 0xb01812,
@@ -49,7 +75,11 @@ export class PlayerBusModel {
 
   constructor() {
     this.group.rotation.order = 'YXZ';
-    const vertexMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    const vertexMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.55,
+      metalness: 0.1,
+    });
 
     // Rounded IETT bus shell (11.4 m body, yellow lower shell + glazed upper cabin)
     const bodyGeo = buildBodyGeometry([
@@ -80,7 +110,18 @@ export class PlayerBusModel {
         bevel: 0.08,
       },
     ]);
-    this.group.add(new THREE.Mesh(bodyGeo, new THREE.MeshBasicMaterial({ color: BODY_COLOR, vertexColors: true })));
+    const bodyMesh = new THREE.Mesh(
+      bodyGeo,
+      new THREE.MeshStandardMaterial({
+        color: BODY_COLOR,
+        vertexColors: true,
+        roughness: 0.36,
+        metalness: 0.14,
+      }),
+    );
+    bodyMesh.castShadow = true;
+    bodyMesh.receiveShadow = true;
+    this.group.add(bodyMesh);
 
     const detailParts = [
       boxPart(2.3, 0.08, 10.6, 0, 3.19, 0, WHITE),
@@ -115,11 +156,18 @@ export class PlayerBusModel {
         detailParts.push(boxPart(0.04, 0.95, len, -1.235, 2.15, zc, GLASS));
       }
     }
-    this.group.add(new THREE.Mesh(mergeParts(detailParts), vertexMat));
+    const detailMesh = new THREE.Mesh(mergeParts(detailParts), vertexMat);
+    detailMesh.castShadow = true;
+    detailMesh.receiveShadow = true;
+    this.group.add(detailMesh);
 
     // Wheels (front pair steers, all roll from speed)
     const wheelGeo = buildWheelGeo(WHEEL_R, 0.32);
-    const wheelMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    const wheelMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.85,
+      metalness: 0.05,
+    });
     const wheelPositions = [
       { x: 1.16, z: 3.35, front: true },
       { x: -1.16, z: 3.35, front: true },
@@ -128,6 +176,8 @@ export class PlayerBusModel {
     ];
     for (const wp of wheelPositions) {
       const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+      wheel.castShadow = true;
+      wheel.receiveShadow = true;
       if (wp.front) {
         const pivot = new THREE.Group();
         pivot.position.set(wp.x, WHEEL_R, wp.z);
@@ -152,6 +202,10 @@ export class PlayerBusModel {
       ]);
       const frontLeaf = new THREE.Mesh(leafGeo, vertexMat);
       const rearLeaf = new THREE.Mesh(leafGeo, vertexMat);
+      frontLeaf.castShadow = true;
+      frontLeaf.receiveShadow = true;
+      rearLeaf.castShadow = true;
+      rearLeaf.receiveShadow = true;
       frontLeaf.position.set(DOOR_X, 1.7, centerZ + leafW / 2 + 0.005);
       rearLeaf.position.set(DOOR_X, 1.7, centerZ - leafW / 2 - 0.005);
       this.group.add(frontLeaf, rearLeaf);
@@ -187,7 +241,7 @@ export class PlayerBusModel {
 
     // Windshield wipers
     const bladeGeo = new THREE.BoxGeometry(0.04, 0.95, 0.03);
-    const bladeMat = new THREE.MeshBasicMaterial({ color: 0x20242c });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x20242c, roughness: 0.6, metalness: 0.2 });
     const mkBlade = (grp: THREE.Group, x: number): void => {
       grp.position.set(x, 1.36, 5.73);
       const blade = new THREE.Mesh(bladeGeo, bladeMat);
@@ -234,11 +288,18 @@ export class PlayerBusModel {
     this.rightWiper.rotation.z = wAng;
 
     const blinkOn = Math.sin(state.simTime * 7.5) > 0;
-    this.leftIndicatorMat.color.setHex(state.leftSignal && blinkOn ? 0xffb020 : 0x4a3110);
-    this.rightIndicatorMat.color.setHex(state.rightSignal && blinkOn ? 0xffb020 : 0x4a3110);
+    const leftOn = state.leftSignal && blinkOn;
+    const rightOn = state.rightSignal && blinkOn;
+    this.leftIndicatorMat.color.setHex(leftOn ? 0xffb020 : 0x4a3110);
+    this.leftIndicatorMat.emissiveIntensity = leftOn ? 2.0 : 0;
+    this.rightIndicatorMat.color.setHex(rightOn ? 0xffb020 : 0x4a3110);
+    this.rightIndicatorMat.emissiveIntensity = rightOn ? 2.0 : 0;
     this.headMat.color.setHex(beamInt > 0.05 ? 0xfff8cd : 0xc0c5cc);
+    this.headMat.emissiveIntensity = beamInt > 0.05 ? 1.8 * beamInt : 0;
     this.brakeMat.color.setHex(state.braking ? 0xff2828 : 0x8a1818);
+    this.brakeMat.emissiveIntensity = state.braking ? 2.1 : beamInt > 0.1 ? 0.6 : 0;
     this.reverseMat.color.setHex(state.gear < 0 ? 0xf2f4f6 : 0x6a7078);
+    this.reverseMat.emissiveIntensity = state.gear < 0 ? 1.4 : 0;
     this.headRig.setIntensity(beamInt, state.isWet);
 
     const tailGlow = state.braking ? 0.95 : beamInt > 0.1 ? 0.32 : 0;
