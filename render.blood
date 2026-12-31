@@ -21,15 +21,15 @@ pub fn update_camera(
             cam.look_pitch += (0.0 - cam.look_pitch) * ret
         }
         cam.look_yaw = std.f64.clamp(cam.look_yaw, -1.55, 1.55)
-        cam.look_pitch = std.f64.clamp(cam.look_pitch, -0.45, 0.35)
+        cam.look_pitch = std.f64.clamp(cam.look_pitch, -0.45, 0.45)
 
         let total_pitch = bus.pitch + bus.pitch_dyn
         let sin_y = std.f64.sin(bus.yaw)
         let cos_y = std.f64.cos(bus.yaw)
-        // Driver eye local offset: (+0.76m left, 2.24m + susp_y up, 4.42m forward)
+        // Driver eye local offset: (+0.76m left, 2.18m + susp_y up, 4.35m forward)
         let lx: f64 = 0.76
-        let ly: f64 = 2.24 + bus.susp_y
-        let lz: f64 = 4.42
+        let ly: f64 = 2.18 + bus.susp_y
+        let lz: f64 = 4.35
 
         // Apply pitch around local X then yaw around Y
         let py_p = ly * std.f64.cos(total_pitch) + lz * std.f64.sin(total_pitch)
@@ -39,8 +39,9 @@ pub fn update_camera(
         cam.py = bus.y + py_p
         cam.pz = bus.z - lx * sin_y + pz_p * cos_y
 
+        let base_pitch: f64 = -0.10
         let view_yaw = bus.yaw + cam.look_yaw
-        let view_pitch = total_pitch + cam.look_pitch
+        let view_pitch = total_pitch + base_pitch + cam.look_pitch
         let cp = std.f64.cos(view_pitch)
         let fwd_x = std.f64.sin(view_yaw) * cp
         let fwd_y = std.f64.sin(view_pitch)
@@ -264,9 +265,26 @@ pub fn render_world_scene(
     trip: TripState,
     atmo: AtmoState,
     is_wet: bool,
+    handbrake: bool,
     sim_time: f64,
     bus_model_handle: i32,
 ) needs { Rl } {
+    if cam.first_person {
+        Rl.update_cockpit_cluster(
+            (bus.speed * 3.6).to_f32(),
+            bus.rpm.to_f32(),
+            bus.gear,
+            bus.air_bar.to_f32(),
+            bus.passengers_onboard,
+            bus.left_signal,
+            bus.right_signal,
+            bus.doors_open,
+            handbrake,
+            bus.harsh_g_timer > 0.05,
+            bus.headlights_on,
+            sim_time,
+        )
+    }
     Rl.clear_background(atmo.horizon_r, atmo.horizon_g, atmo.horizon_b, 255)
     let fog_dist: f32 = if is_wet { 280.0 } else { 420.0 }
     Rl.set_atmosphere(
@@ -290,7 +308,7 @@ pub fn render_world_scene(
     let ux = -rx * sin_r
     let uy = cos_r
     let uz = -rz * sin_r
-    let fovy: f32 = if cam.first_person { 64.0 } else { 55.0 }
+    let fovy: f32 = if cam.first_person { 72.0 } else { 55.0 }
 
     Rl.begin_mode3d_up(
         cam.px.to_f32(),
@@ -691,11 +709,14 @@ pub fn render_world_scene(
             bus.wiper_phase.to_f32(),
             (bus.speed * 3.6).to_f32(),
             bus.rpm.to_f32(),
+            bus.gear,
             bus.door_anim.to_f32(),
             bus.akbil_flash.to_f32(),
             bus.left_signal,
             bus.right_signal,
             bus.doors_open,
+            handbrake,
+            bus.headlights_on,
             is_wet,
             sim_time,
         )
@@ -793,6 +814,11 @@ pub struct HudOptions {
     pub handbrake: bool
     pub show_hud: bool
     pub show_help: bool
+    pub first_person: bool
+}
+
+pub fn should_show_2d_cluster(opts: HudOptions) -> bool {
+    opts.show_hud && !opts.first_person
 }
 
 pub fn project_minimap_xy(wx: f64, wz: f64, bus: BusState) -> (i32, i32) {
@@ -911,46 +937,48 @@ pub fn render_hud(
     let eb: u8 = if opts.is_wet { 236 } else { 216 }
     Rl.draw_text(std.bytes.of_str(env_txt), 996, 23, 14, er, eg, eb, 245)
 
-    // Bottom-right: minimal automotive instrument cluster
-    Rl.draw_rect(1026, 610, 236, 92, 12, 14, 18, 185)
-    Rl.draw_rect(1026, 610, 236, 1, 68, 74, 84, 180)
+    // Bottom-right: minimal automotive instrument cluster (hidden in first-person where 3D cluster is visible)
+    if should_show_2d_cluster(opts) {
+        Rl.draw_rect(1026, 610, 236, 92, 12, 14, 18, 185)
+        Rl.draw_rect(1026, 610, 236, 1, 68, 74, 84, 180)
 
-    let kmh = std.f64.round(std.f64.abs(bus.speed) * 3.6).to_i64()
-    let kmh_txt = "${kmh}"
-    Rl.draw_text(std.bytes.of_str(kmh_txt), 1042, 622, 36, 242, 244, 247, 255)
-    Rl.draw_text(std.bytes.of_str("km/h"), 1112, 642, 13, 138, 144, 154, 255)
+        let kmh = std.f64.round(std.f64.abs(bus.speed) * 3.6).to_i64()
+        let kmh_txt = "${kmh}"
+        Rl.draw_text(std.bytes.of_str(kmh_txt), 1042, 622, 36, 242, 244, 247, 255)
+        Rl.draw_text(std.bytes.of_str("km/h"), 1112, 642, 13, 138, 144, 154, 255)
 
-    let g_txt = gear_label(bus.gear)
-    Rl.draw_text(std.bytes.of_str(g_txt), 1206, 626, 24, 226, 178, 52, 255)
-    if bus.harsh_g_timer > 0.05 {
-        Rl.draw_text(std.bytes.of_str("G"), 1184, 632, 15, 232, 142, 48, 245)
-    }
+        let g_txt = gear_label(bus.gear)
+        Rl.draw_text(std.bytes.of_str(g_txt), 1206, 626, 24, 226, 178, 52, 255)
+        if bus.harsh_g_timer > 0.05 {
+            Rl.draw_text(std.bytes.of_str("G"), 1184, 632, 15, 232, 142, 48, 245)
+        }
 
-    // Subtle 3px RPM bar
-    let rpm_frac = std.f64.clamp((bus.rpm - 650.0) / 1600.0, 0.0, 1.0)
-    let rpm_w = (rpm_frac * 204.0).to_i32()
-    Rl.draw_rect(1042, 666, 204, 3, 38, 42, 48, 220)
-    let rr: u8 = if bus.rpm > 1950.0 { 220 } else { 188 }
-    let rg: u8 = if bus.rpm > 1950.0 { 95 } else { 196 }
-    let rb: u8 = if bus.rpm > 1950.0 { 65 } else { 206 }
-    Rl.draw_rect(1042, 666, rpm_w, 3, rr, rg, rb, 240)
+        // Subtle 3px RPM bar
+        let rpm_frac = std.f64.clamp((bus.rpm - 650.0) / 1600.0, 0.0, 1.0)
+        let rpm_w = (rpm_frac * 204.0).to_i32()
+        Rl.draw_rect(1042, 666, 204, 3, 38, 42, 48, 220)
+        let rr: u8 = if bus.rpm > 1950.0 { 220 } else { 188 }
+        let rg: u8 = if bus.rpm > 1950.0 { 95 } else { 196 }
+        let rb: u8 = if bus.rpm > 1950.0 { 65 } else { 206 }
+        Rl.draw_rect(1042, 666, rpm_w, 3, rr, rg, rb, 240)
 
-    // Compact bottom status line: air pressure, passenger count, signals, brakes/doors
-    let air_s = fmt_fixed_1(bus.air_bar)
-    let status_txt = "${air_s} bar  |  ${bus.passengers_onboard} yolcu"
-    Rl.draw_text(std.bytes.of_str(status_txt), 1042, 678, 13, 158, 164, 174, 255)
+        // Compact bottom status line: air pressure, passenger count, signals, brakes/doors
+        let air_s = fmt_fixed_1(bus.air_bar)
+        let status_txt = "${air_s} bar  |  ${bus.passengers_onboard} yolcu"
+        Rl.draw_text(std.bytes.of_str(status_txt), 1042, 678, 13, 158, 164, 174, 255)
 
-    let blink = std.f64.sin(sim_time * 7.5) > 0.0
-    if bus.left_signal && blink {
-        Rl.draw_text(std.bytes.of_str("<"), 1184, 677, 15, 65, 225, 110, 255)
-    }
-    if bus.right_signal && blink {
-        Rl.draw_text(std.bytes.of_str(">"), 1200, 677, 15, 65, 225, 110, 255)
-    }
-    if bus.doors_open {
-        Rl.draw_text(std.bytes.of_str("KAPI"), 1216, 678, 12, 232, 165, 58, 255)
-    } else if opts.handbrake {
-        Rl.draw_text(std.bytes.of_str("(P)"), 1226, 678, 13, 228, 72, 62, 255)
+        let blink = std.f64.sin(sim_time * 7.5) > 0.0
+        if bus.left_signal && blink {
+            Rl.draw_text(std.bytes.of_str("<"), 1184, 677, 15, 65, 225, 110, 255)
+        }
+        if bus.right_signal && blink {
+            Rl.draw_text(std.bytes.of_str(">"), 1200, 677, 15, 65, 225, 110, 255)
+        }
+        if bus.doors_open {
+            Rl.draw_text(std.bytes.of_str("KAPI"), 1216, 678, 12, 232, 165, 58, 255)
+        } else if opts.handbrake {
+            Rl.draw_text(std.bytes.of_str("(P)"), 1226, 678, 13, 228, 72, 62, 255)
+        }
     }
 
     // Optional quiet key hint bar toggled via F2 (off by default)

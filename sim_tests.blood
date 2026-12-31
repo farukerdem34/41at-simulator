@@ -205,6 +205,7 @@ test "first person camera sits inside front-left cockpit and looks ahead" {
     assert cam.py > 52.1 && cam.py < 52.4
     assert cam.pz > 24.3 && cam.pz < 24.6
     assert cam.tz > cam.pz + 20.0
+    assert cam.ty < cam.py
 }
 
 test "city props generation and traffic light phase cycle" {
@@ -416,4 +417,31 @@ test "parse real world terrain, poly buildings, roads, water, parks, and osm pro
     assert props.crosswalks.len() == 1
     assert props.trees.len() == 1
     assert props.walls.len() == 1
+}
+
+test "2D instrument cluster HUD hides in first person and shows in third person" {
+    let fp_on = HudOptions {
+        is_wet: false,
+        handbrake: false,
+        show_hud: true,
+        show_help: false,
+        first_person: true,
+    }
+    let tp_on = HudOptions {
+        is_wet: false,
+        handbrake: false,
+        show_hud: true,
+        show_help: false,
+        first_person: false,
+    }
+    let tp_off = HudOptions {
+        is_wet: false,
+        handbrake: false,
+        show_hud: false,
+        show_help: false,
+        first_person: false,
+    }
+    assert !should_show_2d_cluster(fp_on)
+    assert should_show_2d_cluster(tp_on)
+    assert !should_show_2d_cluster(tp_off)
 }
