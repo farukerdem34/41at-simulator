@@ -23,6 +23,9 @@ static bool g_sound_used[MAX_SOUNDS];
 static Music g_engine_music;
 static bool g_engine_loaded = false;
 static bool g_audio_ready = false;
+static float g_engine_cur_pitch = 0.85f;
+static float g_engine_last_pitch = 0.85f;
+static float g_engine_last_vol = 0.30f;
 
 static float g_cam_x = 0.0f, g_cam_y = 0.0f, g_cam_z = 0.0f;
 static float g_fog_r = 168.0f, g_fog_g = 198.0f, g_fog_b = 226.0f;
@@ -1523,13 +1526,17 @@ bool rl_init_engine_sound(const uint8_t *path_ptr, size_t path_len) {
         UnloadMusicStream(g_engine_music);
         g_engine_loaded = false;
     }
+    SetAudioStreamBufferSizeDefault(8192);
     g_engine_music = LoadMusicStream(path);
     if (g_engine_music.frameCount == 0) {
         return false;
     }
     g_engine_music.looping = true;
-    SetMusicVolume(g_engine_music, 0.30f);
-    SetMusicPitch(g_engine_music, 0.85f);
+    g_engine_cur_pitch = 0.85f;
+    g_engine_last_pitch = 0.85f;
+    g_engine_last_vol = 0.30f;
+    SetMusicVolume(g_engine_music, g_engine_last_vol);
+    SetMusicPitch(g_engine_music, g_engine_last_pitch);
     PlayMusicStream(g_engine_music);
     g_engine_loaded = true;
     return true;
@@ -1537,9 +1544,23 @@ bool rl_init_engine_sound(const uint8_t *path_ptr, size_t path_len) {
 
 void rl_update_engine_sound(float pitch, float volume) {
     if (!g_audio_ready || !g_engine_loaded) return;
-    SetMusicPitch(g_engine_music, pitch);
-    SetMusicVolume(g_engine_music, volume);
     UpdateMusicStream(g_engine_music);
+    if (!IsMusicStreamPlaying(g_engine_music)) {
+        PlayMusicStream(g_engine_music);
+    }
+
+    float target_pitch = fmaxf(0.55f, fminf(2.0f, pitch));
+    float target_vol = fmaxf(0.0f, fminf(1.0f, volume));
+
+    g_engine_cur_pitch += (target_pitch - g_engine_cur_pitch) * 0.22f;
+    if (fabsf(g_engine_cur_pitch - g_engine_last_pitch) >= 0.015f) {
+        g_engine_last_pitch = g_engine_cur_pitch;
+        SetMusicPitch(g_engine_music, g_engine_cur_pitch);
+    }
+    if (fabsf(target_vol - g_engine_last_vol) >= 0.01f) {
+        g_engine_last_vol = target_vol;
+        SetMusicVolume(g_engine_music, target_vol);
+    }
 }
 
 int32_t rl_load_sound(const uint8_t *path_ptr, size_t path_len) {
