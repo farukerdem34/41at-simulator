@@ -1,0 +1,968 @@
+namespace at_sim
+
+pub struct SimBuilder {
+    pub route: Vec<RoutePoint>
+    pub stops: Vec<Stop>
+    pub buildings: Vec<Building>
+    pub weather: Weather
+    pub terrain: Vec<TerrainCell>
+    pub poly_buildings: Vec<PolyBuilding>
+    pub bld_vx: Vec<f64>
+    pub bld_vz: Vec<f64>
+    pub bld_tri_a: Vec<u64>
+    pub bld_tri_b: Vec<u64>
+    pub bld_tri_c: Vec<u64>
+    pub side_roads: Vec<RoadSeg>
+    pub water_tris: Vec<WaterTri>
+    pub park_tris: Vec<ParkTri>
+    pub osm_tlights: Vec<TrafficLight>
+    pub osm_crosswalks: Vec<CrosswalkProp>
+    pub osm_trees: Vec<TreeProp>
+    pub osm_walls: Vec<HistoricWallSeg>
+}
+
+pub struct SimApp {
+    pub world: WorldData
+    pub bus: BusState
+    pub cam: CameraState
+    pub parked_cars: Vec<ParkedCar>
+    pub traffic_cars: Vec<TrafficCar>
+    pub pedestrians: Vec<Pedestrian>
+    pub lamps: Vec<StreetLamp>
+    pub trees: Vec<TreeProp>
+    pub tlights: Vec<TrafficLight>
+    pub landmarks: LandmarkSet
+    pub rain_drops: Vec<RainDrop>
+    pub trip: TripState
+    pub rain_override: bool
+    pub time_hours: f64
+    pub sim_time: f64
+    pub show_hud: bool
+    pub show_help: bool
+    pub prev_blink_on: bool
+    pub prev_braking: bool
+    pub anons_played: bool
+}
+
+fn empty_weather() -> Weather {
+    Weather {
+        temp_c: 14.0,
+        precip_mm: 0.0,
+        rain_mm: 0.0,
+        wind_kmh: 8.0,
+        weather_code: 1,
+        label: "Az Bulutlu",
+    }
+}
+
+fn make_initial_bus(route: [RoutePoint]) -> BusState {
+    let x0: f64 = if route.len() > 0 { route[0].x } else { 0.0 }
+    let y0: f64 = if route.len() > 0 { route[0].y } else { 100.0 }
+    let z0: f64 = if route.len() > 0 { route[0].z } else { 0.0 }
+    let yaw: f64 = if route.len() > 1 {
+        let p1 = route[1]
+        std.f64.atan2(p1.x - x0, p1.z - z0)
+    } else {
+        0.0
+    }
+    let rx = -std.f64.cos(yaw)
+    let rz = std.f64.sin(yaw)
+    let bus = make_bus_state(x0 + rx * 2.4, y0, z0 + rz * 2.4, yaw)
+    let s = sample_route_pose(route, bus.x, bus.z, bus.yaw, 0)
+    bus.y = s.y
+    bus.pitch = s.pitch
+    bus.slope_pct = s.slope_pct
+    bus
+}
+
+@export("sim_builder_new")
+pub fn sim_builder_new() -> u64 {
+    let b = SimBuilder {
+        route: [],
+        stops: [],
+        buildings: [],
+        weather: empty_weather(),
+        terrain: [],
+        poly_buildings: [],
+        bld_vx: [],
+        bld_vz: [],
+        bld_tri_a: [],
+        bld_tri_b: [],
+        bld_tri_c: [],
+        side_roads: [],
+        water_tris: [],
+        park_tris: [],
+        osm_tlights: [],
+        osm_crosswalks: [],
+        osm_trees: [],
+        osm_walls: [],
+    }
+    match std.hot.try_box_new(move b) {
+        .Ok(h) => h,
+        .Err(_v) => 0,
+    }
+}
+
+@export("sim_builder_load_file")
+pub fn sim_builder_load_file(handle: u64, kind: i32, data: [u8]) -> i32 {
+    if handle == 0 {
+        return -1
+    }
+    let txt = std.text.from_utf8_slice(data) catch {
+        _ => return -2,
+    }
+    let res = std.hot.try_with_box_mut(handle, |mut b: SimBuilder| -> i32 {
+        match kind {
+            0 => {
+                let pts = parse_route_text(txt) catch {
+                    _ => return -3,
+                }
+                b.route = pts
+                0
+            },
+            1 => {
+                let st = parse_stops_text(txt) catch {
+                    _ => return -3,
+                }
+                b.stops = st
+                0
+            },
+            2 => {
+                let blds = parse_buildings_text(txt) catch {
+                    _ => return -3,
+                }
+                b.buildings = blds
+                0
+            },
+            3 => {
+                let w = parse_weather_text(txt) catch {
+                    _ => return -3,
+                }
+                b.weather = w
+                0
+            },
+            4 => {
+                let terr = parse_terrain_text(txt) catch {
+                    _ => return -3,
+                }
+                b.terrain = terr
+                0
+            },
+            5 => {
+                let pb = parse_poly_buildings_text(txt) catch {
+                    _ => return -3,
+                }
+                b.poly_buildings = pb.buildings
+                b.bld_vx = pb.vx
+                b.bld_vz = pb.vz
+                b.bld_tri_a = pb.tri_a
+                b.bld_tri_b = pb.tri_b
+                b.bld_tri_c = pb.tri_c
+                0
+            },
+            6 => {
+                let rds = parse_roads_text(txt) catch {
+                    _ => return -3,
+                }
+                b.side_roads = rds
+                0
+            },
+            7 => {
+                let wt = parse_water_text(txt) catch {
+                    _ => return -3,
+                }
+                b.water_tris = wt
+                0
+            },
+            8 => {
+                let pk = parse_parks_text(txt) catch {
+                    _ => return -3,
+                }
+                b.park_tris = pk
+                0
+            },
+            9 => {
+                let props = parse_osm_props_text(txt, b.route) catch {
+                    _ => return -3,
+                }
+                b.osm_tlights = props.tlights
+                b.osm_crosswalks = props.crosswalks
+                b.osm_trees = props.trees
+                b.osm_walls = props.walls
+                0
+            },
+            _ => -4,
+        }
+    })
+    match res {
+        .Some(code) => code,
+        .None => -1,
+    }
+}
+
+@export("sim_builder_finalize")
+pub fn sim_builder_finalize(handle: u64) -> u64 {
+    if handle == 0 {
+        return 0
+    }
+    let b_opt: Option<SimBuilder> = std.hot.try_box_take(handle)
+    let .Some(b) = b_opt else { return 0 }
+
+    let total_len: f64 = if b.route.len() > 0 { b.route[b.route.len() - 1].cum_dist } else { 0.0 }
+    let tlights_copy: Vec<TrafficLight> = []
+    for i in 0..b.osm_tlights.len() {
+        tlights_copy.push(b.osm_tlights[i])
+    }
+    let world = WorldData {
+        route: b.route,
+        stops: b.stops,
+        buildings: b.buildings,
+        weather: b.weather,
+        total_length: total_len,
+        terrain: b.terrain,
+        poly_buildings: b.poly_buildings,
+        bld_vx: b.bld_vx,
+        bld_vz: b.bld_vz,
+        bld_tri_a: b.bld_tri_a,
+        bld_tri_b: b.bld_tri_b,
+        bld_tri_c: b.bld_tri_c,
+        side_roads: b.side_roads,
+        water_tris: b.water_tris,
+        park_tris: b.park_tris,
+        osm_tlights: tlights_copy,
+        osm_crosswalks: b.osm_crosswalks,
+        osm_trees: b.osm_trees,
+        osm_walls: b.osm_walls,
+    }
+
+    let bus = make_initial_bus(world.route)
+    let fx = std.f64.sin(bus.yaw)
+    let fz = std.f64.cos(bus.yaw)
+    let cam = CameraState {
+        px: bus.x,
+        py: bus.y + 2.24,
+        pz: bus.z,
+        tx: bus.x + fx * 20.0,
+        ty: bus.y + 2.24,
+        tz: bus.z + fz * 20.0,
+        first_person: true,
+        look_yaw: 0.0,
+        look_pitch: 0.0,
+        roll: 0.0,
+    }
+    update_camera(mut cam, bus, 0.0, 0.0, false, 0.0, 1.0)
+
+    let parked_cars = generate_parked_cars(world.route, world.stops)
+    let traffic_cars = init_traffic(world.route, world.total_length, bus, parked_cars)
+    let pedestrians = init_pedestrians(world.route, world.stops, world.total_length, bus.route_dist)
+    let lamps = generate_street_lamps(world.route)
+    let trees = generate_trees(world.route, world.stops)
+    for ti in 0..world.osm_trees.len() {
+        trees.push(world.osm_trees[ti])
+    }
+    let tlights: Vec<TrafficLight> = if world.osm_tlights.len() > 0 {
+        let out_tl: Vec<TrafficLight> = []
+        for i in 0..world.osm_tlights.len() {
+            out_tl.push(world.osm_tlights[i])
+        }
+        out_tl
+    } else {
+        generate_traffic_lights(world.route, world.stops)
+    }
+    let landmarks = generate_real_landmarks(world)
+    let rain_drops = init_rain_drops(180, bus.x, bus.y, bus.z)
+    let trip = new_trip_state(world.stops, bus)
+
+    let app = SimApp {
+        world: world,
+        bus: bus,
+        cam: cam,
+        parked_cars: parked_cars,
+        traffic_cars: traffic_cars,
+        pedestrians: pedestrians,
+        lamps: lamps,
+        trees: trees,
+        tlights: tlights,
+        landmarks: landmarks,
+        rain_drops: rain_drops,
+        trip: trip,
+        rain_override: false,
+        time_hours: 17.2,
+        sim_time: 0.0,
+        show_hud: true,
+        show_help: false,
+        prev_blink_on: false,
+        prev_braking: false,
+        anons_played: false,
+    }
+    match std.hot.try_box_new(move app) {
+        .Ok(h) => h,
+        .Err(_v) => 0,
+    }
+}
+
+@export("sim_destroy")
+pub fn sim_destroy(handle: u64) {
+    if handle != 0 {
+        let _ok = std.hot.try_box_drop<SimApp>(handle)
+    }
+}
+
+fn has_bit(mask: u32, bit: u32) -> bool {
+    ((mask >> bit) & 1) != 0
+}
+
+@export("sim_step")
+pub fn sim_step(
+    handle: u64,
+    dt: f32,
+    input_bits: u32,
+    edge_bits: u32,
+    mouse_dx: f32,
+    mouse_dy: f32,
+    mut out: [f32],
+) -> u32 {
+    if handle == 0 || out.len() < 76 {
+        return 0
+    }
+    let res = std.hot.try_with_box_mut(handle, |mut app: SimApp| -> u32 {
+        let raw_dt = dt.to_f64()
+        let clamped_dt = if raw_dt < 0.0 { 0.0 } else if raw_dt > 0.05 { 0.05 } else { raw_dt }
+        app.sim_time += clamped_dt
+
+        if has_bit(edge_bits, 0) {
+            app.rain_override = !app.rain_override
+        }
+        if has_bit(edge_bits, 1) {
+            app.time_hours = next_time_preset(app.time_hours)
+        }
+        if has_bit(edge_bits, 2) {
+            app.cam.first_person = !app.cam.first_person
+            app.cam.look_yaw = 0.0
+            app.cam.look_pitch = 0.0
+        }
+        if has_bit(edge_bits, 3) {
+            app.bus.left_signal = !app.bus.left_signal
+            if app.bus.left_signal {
+                app.bus.right_signal = false
+            }
+        }
+        if has_bit(edge_bits, 4) {
+            app.bus.right_signal = !app.bus.right_signal
+            if app.bus.right_signal {
+                app.bus.left_signal = false
+            }
+        }
+        if has_bit(edge_bits, 5) {
+            app.bus.wipers_on = !app.bus.wipers_on
+        }
+        if has_bit(edge_bits, 6) {
+            app.bus.headlights_on = !app.bus.headlights_on
+        }
+        let horn_now = has_bit(edge_bits, 7)
+        if has_bit(edge_bits, 8) {
+            warp_to_next_stop(mut app.bus, app.world.route, app.world.stops, app.trip)
+            clear_traffic_near_bus(mut app.traffic_cars, app.world.route, app.world.total_length, app.bus, app.parked_cars)
+        }
+        let door_toggle = has_bit(edge_bits, 9)
+        if has_bit(edge_bits, 10) {
+            app.show_hud = !app.show_hud
+        }
+        if has_bit(edge_bits, 11) {
+            app.show_help = !app.show_help
+        }
+
+        let is_wet = is_weather_wet(app.world.weather, app.rain_override)
+        app.time_hours = (app.time_hours + clamped_dt / 180.0) % 24.0
+        let atmo = compute_atmosphere(app.time_hours, is_wet)
+
+        let throttle_pedal: f64 = if has_bit(input_bits, 0) { 1.0 } else { 0.0 }
+        let brake_down = has_bit(input_bits, 1)
+        let brake_pedal: f64 = if brake_down && app.bus.speed > 0.35 { 1.0 } else { 0.0 }
+        let reverse_req = brake_down && app.bus.speed <= 0.35
+        let eff_throttle = if reverse_req { 1.0 } else { throttle_pedal }
+
+        let steer_cmd: f64 = if has_bit(input_bits, 2) {
+            1.0
+        } else if has_bit(input_bits, 3) {
+            -1.0
+        } else {
+            0.0
+        }
+        let handbrake = has_bit(input_bits, 4)
+        let drive = DriveInput {
+            throttle_pedal: eff_throttle,
+            brake_pedal: brake_pedal,
+            steer_cmd: steer_cmd,
+            handbrake: handbrake,
+            is_wet: is_wet,
+            reverse_req: reverse_req,
+        }
+
+        step_bus_physics(mut app.bus, app.world.route, drive, clamped_dt)
+        app.bus.doors_open = app.trip.boarding
+
+        let rpm_norm = std.f64.clamp((app.bus.rpm - 650.0) / 1600.0, 0.0, 1.0)
+        let eng_pitch = 0.76 + rpm_norm * 1.08
+        let eng_vol = 0.26 + eff_throttle * 0.20 + rpm_norm * 0.16
+
+        let hit = resolve_parked_car_collisions(mut app.bus, app.parked_cars)
+        update_traffic(mut app.traffic_cars, app.world.route, app.world.total_length, app.bus, app.parked_cars, app.tlights, app.sim_time, horn_now, clamped_dt)
+        let thit = resolve_traffic_collisions(mut app.bus, mut app.traffic_cars, app.world.route)
+
+        let audio_ev: u32 = 0
+        if !app.anons_played {
+            app.anons_played = true
+            audio_ev |= (1 << 6)
+        }
+        if horn_now {
+            audio_ev |= (1 << 0)
+        }
+        if hit || thit {
+            audio_ev |= (1 << 5)
+        }
+        if app.prev_braking && !app.bus.braking {
+            audio_ev |= (1 << 3)
+        }
+        app.prev_braking = app.bus.braking
+
+        let blink_on = std.f64.sin(app.sim_time * 7.5) > 0.0
+        if (app.bus.left_signal || app.bus.right_signal) && blink_on != app.prev_blink_on {
+            audio_ev |= (1 << 4)
+        }
+        app.prev_blink_on = blink_on
+
+        let ev = update_trip_loop(mut app.trip, app.bus, app.world.route, app.world.stops, door_toggle, clamped_dt)
+        if ev.just_opened_doors {
+            audio_ev |= (1 << 3)
+        }
+        let boarded_now = update_pedestrians(
+            mut app.pedestrians,
+            mut app.bus,
+            app.world.route,
+            app.world.stops,
+            mut app.trip,
+            ev,
+            app.world.total_length,
+            clamped_dt,
+        )
+        if ev.play_door {
+            audio_ev |= (1 << 2)
+        }
+        if boarded_now {
+            app.bus.akbil_flash = 1.0
+            audio_ev |= (1 << 1)
+        }
+
+        if is_wet {
+            update_rain_drops(mut app.rain_drops, app.bus, app.world.weather.wind_kmh, clamped_dt)
+        }
+
+        let mouse_look = has_bit(input_bits, 5)
+        let key_look: f64 = if has_bit(input_bits, 6) {
+            1.0
+        } else if has_bit(input_bits, 7) {
+            -1.0
+        } else {
+            0.0
+        }
+        update_camera(mut app.cam, app.bus, mouse_dx.to_f64(), mouse_dy.to_f64(), mouse_look, key_look, clamped_dt)
+
+        let trip_score = compute_trip_score(app.bus.comfort_score, app.trip.total_boarded)
+        let flags: u32 = (if is_wet { 1 } else { 0 })
+            | (if handbrake { 2 } else { 0 })
+            | (if app.show_hud { 4 } else { 0 })
+            | (if app.show_help { 8 } else { 0 })
+            | (if app.rain_override { 16 } else { 0 })
+
+        out[0] = app.cam.px.to_f32()
+        out[1] = app.cam.py.to_f32()
+        out[2] = app.cam.pz.to_f32()
+        out[3] = app.cam.tx.to_f32()
+        out[4] = app.cam.ty.to_f32()
+        out[5] = app.cam.tz.to_f32()
+        out[6] = app.cam.roll.to_f32()
+        out[7] = if app.cam.first_person { 1.0 } else { 0.0 }
+        out[8] = app.bus.x.to_f32()
+        out[9] = (app.bus.y + app.bus.susp_y).to_f32()
+        out[10] = app.bus.z.to_f32()
+        out[11] = app.bus.yaw.to_f32()
+        out[12] = (app.bus.pitch + app.bus.pitch_dyn).to_f32()
+        out[13] = app.bus.roll.to_f32()
+        out[14] = app.bus.speed.to_f32()
+        out[15] = app.bus.slope_pct.to_f32()
+        out[16] = app.bus.seg_idx.to_f32()
+        out[17] = app.bus.route_dist.to_f32()
+        out[18] = app.bus.gear.to_f32()
+        out[19] = app.bus.rpm.to_f32()
+        out[20] = app.bus.air_bar.to_f32()
+        out[21] = app.bus.steer_wheel_deg.to_f32()
+        out[22] = app.bus.front_wheel_rad.to_f32()
+        out[23] = if app.bus.doors_open { 1.0 } else { 0.0 }
+        out[24] = if app.bus.left_signal { 1.0 } else { 0.0 }
+        out[25] = if app.bus.right_signal { 1.0 } else { 0.0 }
+        out[26] = if app.bus.wipers_on { 1.0 } else { 0.0 }
+        out[27] = app.bus.wiper_phase.to_f32()
+        out[28] = if app.bus.headlights_on { 1.0 } else { 0.0 }
+        out[29] = if app.bus.braking { 1.0 } else { 0.0 }
+        out[30] = app.bus.passengers_onboard.to_f32()
+        out[31] = app.bus.door_anim.to_f32()
+        out[32] = app.bus.akbil_flash.to_f32()
+        out[33] = app.bus.comfort_score.to_f32()
+        out[34] = app.bus.harsh_g_timer.to_f32()
+        out[35] = app.trip.next_stop_idx.to_f32()
+        out[36] = app.trip.stops_completed.to_f32()
+        out[37] = app.trip.stops_missed.to_f32()
+        out[38] = if app.trip.boarding { 1.0 } else { 0.0 }
+        out[39] = if app.trip.in_stop_bay { 1.0 } else { 0.0 }
+        out[40] = if app.trip.can_open_doors { 1.0 } else { 0.0 }
+        out[41] = if app.trip.boarding_ready_to_close { 1.0 } else { 0.0 }
+        out[42] = app.trip.stop_boarding_total.to_f32()
+        out[43] = app.trip.stop_boarded.to_f32()
+        out[44] = app.trip.stop_alighting_total.to_f32()
+        out[45] = app.trip.stop_alighted.to_f32()
+        out[46] = app.trip.total_boarded.to_f32()
+        out[47] = app.trip.total_alighted.to_f32()
+        out[48] = app.trip.total_fare_tl.to_f32()
+        out[49] = if app.trip.trip_finished { 1.0 } else { 0.0 }
+        out[50] = app.trip.dist_to_stop.to_f32()
+        out[51] = app.trip.notice_kind.to_f32()
+        out[52] = app.trip.notice_timer.to_f32()
+        out[53] = trip_score.to_f32()
+        out[54] = atmo.sun_factor.to_f32()
+        out[55] = atmo.night_factor.to_f32()
+        out[56] = atmo.sun_elev.to_f32()
+        out[57] = atmo.sun_azim.to_f32()
+        out[58] = atmo.warmth.to_f32()
+        out[59] = atmo.zenith_r.to_f32()
+        out[60] = atmo.zenith_g.to_f32()
+        out[61] = atmo.zenith_b.to_f32()
+        out[62] = atmo.horizon_r.to_f32()
+        out[63] = atmo.horizon_g.to_f32()
+        out[64] = atmo.horizon_b.to_f32()
+        out[65] = atmo.fog_r.to_f32()
+        out[66] = atmo.fog_g.to_f32()
+        out[67] = atmo.fog_b.to_f32()
+        out[68] = app.time_hours.to_f32()
+        out[69] = app.sim_time.to_f32()
+        out[70] = flags.to_f32()
+        out[71] = audio_ev.to_f32()
+        out[72] = app.world.weather.temp_c.to_f32()
+        out[73] = app.world.weather.wind_kmh.to_f32()
+        out[74] = eng_pitch.to_f32()
+        out[75] = eng_vol.to_f32()
+        76
+    })
+    res ?? 0
+}
+
+@export("sim_get_f32_len")
+pub fn sim_get_f32_len(handle: u64, section: i32) -> u32 {
+    if handle == 0 {
+        return 0
+    }
+    let res = std.hot.try_with_box(handle, |app: SimApp| -> u32 {
+        match section {
+            0 => (app.world.route.len() * 7).to_u32(),
+            1 => (app.world.stops.len() * 5).to_u32(),
+            2 => (app.world.terrain.len() * 9).to_u32(),
+            3 => (app.world.poly_buildings.len() * 11).to_u32(),
+            4 => (app.world.bld_vx.len() * 2).to_u32(),
+            5 => (app.world.bld_tri_a.len() * 3).to_u32(),
+            6 => (app.world.buildings.len() * 8).to_u32(),
+            7 => (app.world.side_roads.len() * 9).to_u32(),
+            8 => (app.world.water_tris.len() * 7).to_u32(),
+            9 => (app.world.park_tris.len() * 10).to_u32(),
+            10 => (app.lamps.len() * 4).to_u32(),
+            11 => (app.trees.len() * 5).to_u32(),
+            12 => (app.tlights.len() * 6).to_u32(),
+            13 => (app.world.osm_crosswalks.len() * 4).to_u32(),
+            14 => (app.world.osm_walls.len() * 7).to_u32(),
+            15 => (app.parked_cars.len() * 6).to_u32(),
+            16 => (app.landmarks.skyscrapers.len() * 7).to_u32(),
+            17 => (app.landmarks.waters.len() * 6).to_u32(),
+            18 => (app.landmarks.gantries.len() * 5).to_u32(),
+            19 => (app.landmarks.flags.len() * 4).to_u32(),
+            20 => (app.landmarks.walls.len() * 5).to_u32(),
+            100 => (app.traffic_cars.len() * 8).to_u32(),
+            101 => (app.pedestrians.len() * 7).to_u32(),
+            102 => (app.rain_drops.len() * 4).to_u32(),
+            _ => 0,
+        }
+    })
+    res ?? 0
+}
+
+@export("sim_copy_f32")
+pub fn sim_copy_f32(handle: u64, section: i32, mut out: [f32]) -> u32 {
+    if handle == 0 {
+        return 0
+    }
+    let res = std.hot.try_with_box(handle, |app: SimApp| -> u32 {
+        let cap = out.len()
+        let k: u64 = 0
+        match section {
+            0 => {
+                for i in 0..app.world.route.len() {
+                    if k + 7 > cap { break }
+                    let p = app.world.route[i]
+                    out[k] = p.x.to_f32()
+                    out[k + 1] = p.y.to_f32()
+                    out[k + 2] = p.z.to_f32()
+                    out[k + 3] = p.cum_dist.to_f32()
+                    out[k + 4] = p.rx.to_f32()
+                    out[k + 5] = p.rz.to_f32()
+                    out[k + 6] = if p.is_bridge { 1.0 } else { 0.0 }
+                    k += 7
+                }
+            },
+            1 => {
+                for i in 0..app.world.stops.len() {
+                    if k + 5 > cap { break }
+                    let s = app.world.stops[i]
+                    out[k] = s.x.to_f32()
+                    out[k + 1] = s.y.to_f32()
+                    out[k + 2] = s.z.to_f32()
+                    out[k + 3] = if s.is_major { 1.0 } else { 0.0 }
+                    out[k + 4] = s.route_dist.to_f32()
+                    k += 5
+                }
+            },
+            2 => {
+                for i in 0..app.world.terrain.len() {
+                    if k + 9 > cap { break }
+                    let t = app.world.terrain[i]
+                    out[k] = t.x0.to_f32()
+                    out[k + 1] = t.z0.to_f32()
+                    out[k + 2] = t.x1.to_f32()
+                    out[k + 3] = t.z1.to_f32()
+                    out[k + 4] = t.y00.to_f32()
+                    out[k + 5] = t.y10.to_f32()
+                    out[k + 6] = t.y11.to_f32()
+                    out[k + 7] = t.y01.to_f32()
+                    out[k + 8] = t.land_type.to_f32()
+                    k += 9
+                }
+            },
+            3 => {
+                for i in 0..app.world.poly_buildings.len() {
+                    if k + 11 > cap { break }
+                    let b = app.world.poly_buildings[i]
+                    out[k] = b.cx.to_f32()
+                    out[k + 1] = b.base_y.to_f32()
+                    out[k + 2] = b.cz.to_f32()
+                    out[k + 3] = b.radius.to_f32()
+                    out[k + 4] = b.height.to_f32()
+                    out[k + 5] = b.kind.to_f32()
+                    out[k + 6] = b.color_idx.to_f32()
+                    out[k + 7] = b.v_start.to_f32()
+                    out[k + 8] = b.v_count.to_f32()
+                    out[k + 9] = b.t_start.to_f32()
+                    out[k + 10] = b.t_count.to_f32()
+                    k += 11
+                }
+            },
+            4 => {
+                for i in 0..app.world.bld_vx.len() {
+                    if k + 2 > cap { break }
+                    out[k] = app.world.bld_vx[i].to_f32()
+                    out[k + 1] = app.world.bld_vz[i].to_f32()
+                    k += 2
+                }
+            },
+            5 => {
+                for i in 0..app.world.bld_tri_a.len() {
+                    if k + 3 > cap { break }
+                    out[k] = app.world.bld_tri_a[i].to_f32()
+                    out[k + 1] = app.world.bld_tri_b[i].to_f32()
+                    out[k + 2] = app.world.bld_tri_c[i].to_f32()
+                    k += 3
+                }
+            },
+            6 => {
+                for i in 0..app.world.buildings.len() {
+                    if k + 8 > cap { break }
+                    let b = app.world.buildings[i]
+                    out[k] = if b.is_mosque { 1.0 } else { 0.0 }
+                    out[k + 1] = b.x.to_f32()
+                    out[k + 2] = b.y.to_f32()
+                    out[k + 3] = b.z.to_f32()
+                    out[k + 4] = b.width.to_f32()
+                    out[k + 5] = b.height.to_f32()
+                    out[k + 6] = b.depth.to_f32()
+                    out[k + 7] = b.color_idx.to_f32()
+                    k += 8
+                }
+            },
+            7 => {
+                for i in 0..app.world.side_roads.len() {
+                    if k + 9 > cap { break }
+                    let r = app.world.side_roads[i]
+                    out[k] = r.x1.to_f32()
+                    out[k + 1] = r.y1.to_f32()
+                    out[k + 2] = r.z1.to_f32()
+                    out[k + 3] = r.x2.to_f32()
+                    out[k + 4] = r.y2.to_f32()
+                    out[k + 5] = r.z2.to_f32()
+                    out[k + 6] = r.half_width.to_f32()
+                    out[k + 7] = r.road_class.to_f32()
+                    out[k + 8] = if r.is_bridge { 1.0 } else { 0.0 }
+                    k += 9
+                }
+            },
+            8 => {
+                for i in 0..app.world.water_tris.len() {
+                    if k + 7 > cap { break }
+                    let w = app.world.water_tris[i]
+                    out[k] = w.x1.to_f32()
+                    out[k + 1] = w.z1.to_f32()
+                    out[k + 2] = w.x2.to_f32()
+                    out[k + 3] = w.z2.to_f32()
+                    out[k + 4] = w.x3.to_f32()
+                    out[k + 5] = w.z3.to_f32()
+                    out[k + 6] = w.water_y.to_f32()
+                    k += 7
+                }
+            },
+            9 => {
+                for i in 0..app.world.park_tris.len() {
+                    if k + 10 > cap { break }
+                    let p = app.world.park_tris[i]
+                    out[k] = p.x1.to_f32()
+                    out[k + 1] = p.y1.to_f32()
+                    out[k + 2] = p.z1.to_f32()
+                    out[k + 3] = p.x2.to_f32()
+                    out[k + 4] = p.y2.to_f32()
+                    out[k + 5] = p.z2.to_f32()
+                    out[k + 6] = p.x3.to_f32()
+                    out[k + 7] = p.y3.to_f32()
+                    out[k + 8] = p.z3.to_f32()
+                    out[k + 9] = p.kind.to_f32()
+                    k += 10
+                }
+            },
+            10 => {
+                for i in 0..app.lamps.len() {
+                    if k + 4 > cap { break }
+                    let l = app.lamps[i]
+                    out[k] = l.x.to_f32()
+                    out[k + 1] = l.y.to_f32()
+                    out[k + 2] = l.z.to_f32()
+                    out[k + 3] = l.yaw_deg.to_f32()
+                    k += 4
+                }
+            },
+            11 => {
+                for i in 0..app.trees.len() {
+                    if k + 5 > cap { break }
+                    let t = app.trees[i]
+                    out[k] = t.x.to_f32()
+                    out[k + 1] = t.y.to_f32()
+                    out[k + 2] = t.z.to_f32()
+                    out[k + 3] = t.height.to_f32()
+                    out[k + 4] = t.variant.to_f32()
+                    k += 5
+                }
+            },
+            12 => {
+                for i in 0..app.tlights.len() {
+                    if k + 6 > cap { break }
+                    let tl = app.tlights[i]
+                    out[k] = tl.x.to_f32()
+                    out[k + 1] = tl.y.to_f32()
+                    out[k + 2] = tl.z.to_f32()
+                    out[k + 3] = tl.yaw_deg.to_f32()
+                    out[k + 4] = tl.route_dist.to_f32()
+                    out[k + 5] = tl.phase_offset.to_f32()
+                    k += 6
+                }
+            },
+            13 => {
+                for i in 0..app.world.osm_crosswalks.len() {
+                    if k + 4 > cap { break }
+                    let cw = app.world.osm_crosswalks[i]
+                    out[k] = cw.x.to_f32()
+                    out[k + 1] = cw.y.to_f32()
+                    out[k + 2] = cw.z.to_f32()
+                    out[k + 3] = cw.yaw_deg.to_f32()
+                    k += 4
+                }
+            },
+            14 => {
+                for i in 0..app.world.osm_walls.len() {
+                    if k + 7 > cap { break }
+                    let w = app.world.osm_walls[i]
+                    out[k] = w.x1.to_f32()
+                    out[k + 1] = w.y1.to_f32()
+                    out[k + 2] = w.z1.to_f32()
+                    out[k + 3] = w.x2.to_f32()
+                    out[k + 4] = w.y2.to_f32()
+                    out[k + 5] = w.z2.to_f32()
+                    out[k + 6] = w.height.to_f32()
+                    k += 7
+                }
+            },
+            15 => {
+                for i in 0..app.parked_cars.len() {
+                    if k + 6 > cap { break }
+                    let c = app.parked_cars[i]
+                    out[k] = c.x.to_f32()
+                    out[k + 1] = c.y.to_f32()
+                    out[k + 2] = c.z.to_f32()
+                    out[k + 3] = c.yaw_deg.to_f32()
+                    out[k + 4] = c.pitch_deg.to_f32()
+                    out[k + 5] = c.color_idx.to_f32()
+                    k += 6
+                }
+            },
+            16 => {
+                for i in 0..app.landmarks.skyscrapers.len() {
+                    if k + 7 > cap { break }
+                    let s = app.landmarks.skyscrapers[i]
+                    out[k] = s.x.to_f32()
+                    out[k + 1] = s.y.to_f32()
+                    out[k + 2] = s.z.to_f32()
+                    out[k + 3] = s.width.to_f32()
+                    out[k + 4] = s.height.to_f32()
+                    out[k + 5] = s.depth.to_f32()
+                    out[k + 6] = s.style.to_f32()
+                    k += 7
+                }
+            },
+            17 => {
+                for i in 0..app.landmarks.waters.len() {
+                    if k + 6 > cap { break }
+                    let w = app.landmarks.waters[i]
+                    out[k] = w.x.to_f32()
+                    out[k + 1] = w.y.to_f32()
+                    out[k + 2] = w.z.to_f32()
+                    out[k + 3] = w.yaw_deg.to_f32()
+                    out[k + 4] = w.span_x.to_f32()
+                    out[k + 5] = w.span_z.to_f32()
+                    k += 6
+                }
+            },
+            18 => {
+                for i in 0..app.landmarks.gantries.len() {
+                    if k + 5 > cap { break }
+                    let g = app.landmarks.gantries[i]
+                    out[k] = g.x.to_f32()
+                    out[k + 1] = g.y.to_f32()
+                    out[k + 2] = g.z.to_f32()
+                    out[k + 3] = g.yaw_deg.to_f32()
+                    out[k + 4] = g.variant.to_f32()
+                    k += 5
+                }
+            },
+            19 => {
+                for i in 0..app.landmarks.flags.len() {
+                    if k + 4 > cap { break }
+                    let f = app.landmarks.flags[i]
+                    out[k] = f.x.to_f32()
+                    out[k + 1] = f.y.to_f32()
+                    out[k + 2] = f.z.to_f32()
+                    out[k + 3] = f.height.to_f32()
+                    k += 4
+                }
+            },
+            20 => {
+                for i in 0..app.landmarks.walls.len() {
+                    if k + 5 > cap { break }
+                    let w = app.landmarks.walls[i]
+                    out[k] = w.x.to_f32()
+                    out[k + 1] = w.y.to_f32()
+                    out[k + 2] = w.z.to_f32()
+                    out[k + 3] = w.yaw_deg.to_f32()
+                    out[k + 4] = w.length.to_f32()
+                    k += 5
+                }
+            },
+            100 => {
+                for i in 0..app.traffic_cars.len() {
+                    if k + 8 > cap { break }
+                    let tc = app.traffic_cars[i]
+                    out[k] = tc.x.to_f32()
+                    out[k + 1] = tc.y.to_f32()
+                    out[k + 2] = tc.z.to_f32()
+                    out[k + 3] = tc.yaw_deg.to_f32()
+                    out[k + 4] = tc.pitch_deg.to_f32()
+                    out[k + 5] = tc.vehicle_type.to_f32()
+                    out[k + 6] = tc.color_idx.to_f32()
+                    out[k + 7] = if tc.braking { 1.0 } else { 0.0 }
+                    k += 8
+                }
+            },
+            101 => {
+                for i in 0..app.pedestrians.len() {
+                    if k + 7 > cap { break }
+                    let p = app.pedestrians[i]
+                    out[k] = p.x.to_f32()
+                    out[k + 1] = p.y.to_f32()
+                    out[k + 2] = p.z.to_f32()
+                    out[k + 3] = p.yaw_deg.to_f32()
+                    out[k + 4] = p.walk_phase.to_f32()
+                    out[k + 5] = p.coat_idx.to_f32()
+                    out[k + 6] = p.state.to_f32()
+                    k += 7
+                }
+            },
+            102 => {
+                for i in 0..app.rain_drops.len() {
+                    if k + 4 > cap { break }
+                    let d = app.rain_drops[i]
+                    out[k] = d.x.to_f32()
+                    out[k + 1] = d.y.to_f32()
+                    out[k + 2] = d.z.to_f32()
+                    out[k + 3] = d.length.to_f32()
+                    k += 4
+                }
+            },
+            _ => (),
+        }
+        k.to_u32()
+    })
+    res ?? 0
+}
+
+fn collect_u8_section(app: SimApp, section: i32) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.new()
+    if section == 0 {
+        for i in 0..app.world.stops.len() {
+            if i > 0 {
+                bytes.push_byte(10)
+            }
+            bytes.push_str(app.world.stops[i].name)
+        }
+    } else if section == 1 {
+        bytes.push_str(app.world.weather.label)
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+@export("sim_get_u8_len")
+pub fn sim_get_u8_len(handle: u64, section: i32) -> u32 {
+    if handle == 0 {
+        return 0
+    }
+    let res = std.hot.try_with_box(handle, |app: SimApp| -> u32 {
+        let v = collect_u8_section(app, section)
+        v.len().to_u32()
+    })
+    res ?? 0
+}
+
+@export("sim_copy_u8")
+pub fn sim_copy_u8(handle: u64, section: i32, mut out: [u8]) -> u32 {
+    if handle == 0 {
+        return 0
+    }
+    let res = std.hot.try_with_box(handle, |app: SimApp| -> u32 {
+        let v = collect_u8_section(app, section)
+        let n = if v.len() < out.len() { v.len() } else { out.len() }
+        for i in 0..n {
+            out[i] = v[i]
+        }
+        n.to_u32()
+    })
+    res ?? 0
+}

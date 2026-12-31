@@ -554,3 +554,49 @@ test "2D instrument cluster HUD hides in first person and shows in third person"
     assert should_show_2d_cluster(tp_on)
     assert !should_show_2d_cluster(tp_off)
 }
+
+test "wasm bridge builder, step, and buffer exports" {
+    let bh = sim_builder_new()
+    assert bh != 0
+
+    let route_txt = "0.0 100.0 0.0 0\n0.0 100.0 300.0 0\n"
+    let stops_txt = "-8.5|100.0|40.0|1|40.0|Ayazağa\n-8.5|100.0|240.0|1|240.0|Davutpaşa YTÜ\n"
+    let blds_txt = "apartman 25.0 100.0 80.0 12.0 14.0 12.0 1\n"
+    let weather_txt = "16.5|0.0|0.0|12.0|1|Az Bulutlu\n"
+
+    assert sim_builder_load_file(bh, 0, std.bytes.of_str(route_txt)) == 0
+    assert sim_builder_load_file(bh, 1, std.bytes.of_str(stops_txt)) == 0
+    assert sim_builder_load_file(bh, 2, std.bytes.of_str(blds_txt)) == 0
+    assert sim_builder_load_file(bh, 3, std.bytes.of_str(weather_txt)) == 0
+
+    let ah = sim_builder_finalize(bh)
+    assert ah != 0
+
+    // Route has 2 pts -> 14 floats; stops has 2 -> 10 floats
+    assert sim_get_f32_len(ah, 0) == 14
+    assert sim_get_f32_len(ah, 1) == 10
+    assert sim_get_u8_len(ah, 0) > 0
+
+    let zero_f32: f32 = 0.0
+    let route_buf: Vec<f32> = Vec.filled(14, zero_f32)
+    assert sim_copy_f32(ah, 0, mut route_buf.items.slice_mut(0, 14)) == 14
+    assert route_buf[10] > 299.0
+
+    let out: Vec<f32> = Vec.filled(76, zero_f32)
+    let z0: f32 = 0.0
+    for step_i in 0..30 {
+        let written = sim_step(ah, 0.03, 1, 0, 0.0, 0.0, mut out.items.slice_mut(0, 76))
+        assert written == 76
+        if step_i == 0 {
+            z0 = out[10]
+        }
+    }
+    // Bus accelerated forward (+Z) and RPM rose above idle
+    assert out[10] > z0 + 0.5
+    assert out[14] > 1.0
+    assert out[19] > 700.0
+    assert sim_get_f32_len(ah, 100) > 0
+    assert sim_get_f32_len(ah, 101) > 0
+
+    sim_destroy(ah)
+}
