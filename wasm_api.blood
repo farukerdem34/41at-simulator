@@ -31,12 +31,14 @@ pub struct SimApp {
     pub lamps: Vec<StreetLamp>
     pub trees: Vec<TreeProp>
     pub tlights: Vec<TrafficLight>
+    pub junctions: Vec<TrafficJunction>
     pub landmarks: LandmarkSet
     pub rain_drops: Vec<RainDrop>
     pub trip: TripState
     pub rain_override: bool
     pub time_hours: f64
     pub sim_time: f64
+    pub npc_horn_cooldown: f64
     pub show_hud: bool
     pub show_help: bool
     pub prev_blink_on: bool
@@ -252,8 +254,9 @@ pub fn sim_builder_finalize(handle: u64) -> u64 {
     }
     update_camera(mut cam, bus, 0.0, 0.0, false, 0.0, 1.0)
 
+    let initial_time_hours: f64 = 17.2
     let parked_cars = generate_parked_cars(world.route, world.stops)
-    let traffic_cars = init_traffic(world.route, world.total_length, bus, parked_cars)
+    let traffic_cars = init_traffic(world.route, world.total_length, bus, parked_cars, initial_time_hours)
     let pedestrians = init_pedestrians(world.route, world.stops, world.total_length, bus.route_dist)
     let lamps = generate_street_lamps(world.route)
     let trees = generate_trees(world.route, world.stops)
@@ -269,6 +272,7 @@ pub fn sim_builder_finalize(handle: u64) -> u64 {
     } else {
         generate_traffic_lights(world.route, world.stops)
     }
+    let junctions = build_traffic_junctions(world.route, world.side_roads, tlights)
     let landmarks = generate_real_landmarks(world)
     let rain_drops = init_rain_drops(180, bus.x, bus.y, bus.z)
     let trip = new_trip_state(world.stops, bus)
@@ -283,12 +287,14 @@ pub fn sim_builder_finalize(handle: u64) -> u64 {
         lamps: lamps,
         trees: trees,
         tlights: tlights,
+        junctions: junctions,
         landmarks: landmarks,
         rain_drops: rain_drops,
         trip: trip,
         rain_override: false,
-        time_hours: 17.2,
+        time_hours: initial_time_hours,
         sim_time: 0.0,
+        npc_horn_cooldown: 0.0,
         show_hud: true,
         show_help: false,
         prev_blink_on: false,
@@ -407,8 +413,26 @@ pub fn sim_step(
         let eng_vol = 0.26 + eff_throttle * 0.20 + rpm_norm * 0.16
 
         let hit = resolve_parked_car_collisions(mut app.bus, app.parked_cars)
-        update_traffic(mut app.traffic_cars, app.world.route, app.world.total_length, app.bus, app.parked_cars, app.tlights, app.sim_time, horn_now, clamped_dt)
+        let tev = update_traffic(
+            mut app.traffic_cars,
+            app.world.route,
+            app.world.total_length,
+            app.bus,
+            app.parked_cars,
+            app.tlights,
+            app.world.stops,
+            app.world.osm_crosswalks,
+            app.junctions,
+            app.sim_time,
+            app.time_hours,
+            horn_now,
+            clamped_dt,
+        )
         let thit = resolve_traffic_collisions(mut app.bus, mut app.traffic_cars, app.world.route)
+
+        if app.npc_horn_cooldown > 0.0 {
+            app.npc_horn_cooldown = std.f64.max(0.0, app.npc_horn_cooldown - clamped_dt)
+        }
 
         let audio_ev: u32 = 0
         if !app.anons_played {
@@ -417,6 +441,10 @@ pub fn sim_step(
         }
         if horn_now {
             audio_ev |= (1 << 0)
+        }
+        if tev.npc_horn && app.npc_horn_cooldown <= 0.0 {
+            audio_ev |= (1 << 7)
+            app.npc_horn_cooldown = 1.8
         }
         if hit || thit {
             audio_ev |= (1 << 5)
@@ -584,9 +612,18 @@ pub fn sim_get_f32_len(handle: u64, section: i32) -> u32 {
             18 => (app.landmarks.gantries.len() * 5).to_u32(),
             19 => (app.landmarks.flags.len() * 4).to_u32(),
             20 => (app.landmarks.walls.len() * 5).to_u32(),
-            100 => (app.traffic_cars.len() * 8).to_u32(),
+            100 => {
+                let n_act: u64 = 0
+                for i in 0..app.traffic_cars.len() {
+                    if app.traffic_cars[i].active {
+                        n_act += 1
+                    }
+                }
+                (n_act * 12).to_u32()
+            },
             101 => (app.pedestrians.len() * 7).to_u32(),
             102 => (app.rain_drops.len() * 4).to_u32(),
+            103 => app.tlights.len().to_u32(),
             _ => 0,
         }
     })
@@ -879,8 +916,16 @@ pub fn sim_copy_f32(handle: u64, section: i32, mut out: [f32]) -> u32 {
             },
             100 => {
                 for i in 0..app.traffic_cars.len() {
-                    if k + 8 > cap { break }
                     let tc = app.traffic_cars[i]
+                    if !tc.active {
+                        continue
+                    }
+                    if k + 12 > cap { break }
+                    let light_bits: i32 = (if tc.braking { 1 } else { 0 })
+                        | (if tc.left_blinker { 2 } else { 0 })
+                        | (if tc.right_blinker { 4 } else { 0 })
+                        | (if tc.hazard { 8 } else { 0 })
+                        | (if tc.flash_timer > 0.0 { 16 } else { 0 })
                     out[k] = tc.x.to_f32()
                     out[k + 1] = tc.y.to_f32()
                     out[k + 2] = tc.z.to_f32()
@@ -888,8 +933,12 @@ pub fn sim_copy_f32(handle: u64, section: i32, mut out: [f32]) -> u32 {
                     out[k + 4] = tc.pitch_deg.to_f32()
                     out[k + 5] = tc.vehicle_type.to_f32()
                     out[k + 6] = tc.color_idx.to_f32()
-                    out[k + 7] = if tc.braking { 1.0 } else { 0.0 }
-                    k += 8
+                    out[k + 7] = light_bits.to_f32()
+                    out[k + 8] = tc.steer_deg.to_f32()
+                    out[k + 9] = tc.speed.to_f32()
+                    out[k + 10] = tc.ai_mode.to_f32()
+                    out[k + 11] = tc.target_speed.to_f32()
+                    k += 12
                 }
             },
             101 => {
@@ -915,6 +964,14 @@ pub fn sim_copy_f32(handle: u64, section: i32, mut out: [f32]) -> u32 {
                     out[k + 2] = d.z.to_f32()
                     out[k + 3] = d.length.to_f32()
                     k += 4
+                }
+            },
+            103 => {
+                for i in 0..app.tlights.len() {
+                    if k + 1 > cap { break }
+                    let ph = traffic_light_phase(app.tlights[i], app.sim_time)
+                    out[k] = ph.to_f32()
+                    k += 1
                 }
             },
             _ => (),

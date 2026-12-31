@@ -19,6 +19,7 @@ export class RetroAudioEngine {
   private buffers: Record<string, AudioBuffer> = {};
   private ready = false;
   private thudPlayingUntil = 0;
+  private npcHornPlayingUntil = 0;
 
   async initAndUnlock(): Promise<void> {
     if (!this.ctx) {
@@ -77,6 +78,7 @@ export class RetroAudioEngine {
     );
 
     this.buffers.horn = this.synthHorn();
+    this.buffers.npc_horn = this.synthNpcHorn();
     this.buffers.air_brake = this.synthAirBrake();
     this.buffers.blinker = this.synthBlinker();
     this.buffers.thud = this.synthThud();
@@ -119,6 +121,13 @@ export class RetroAudioEngine {
         this.playOneShot('thud', 0.85);
       }
     }
+    if (audioEvents & AUDIO_BIT.NPC_HORN) {
+      const now = performance.now();
+      if (now > this.npcHornPlayingUntil) {
+        this.npcHornPlayingUntil = now + 900;
+        this.playOneShot('npc_horn', 0.72);
+      }
+    }
   }
 
   private playOneShot(key: string, gainVal = 1.0): void {
@@ -149,6 +158,24 @@ export class RetroAudioEngine {
         0.42 * Math.sin(2 * Math.PI * 493.88 * t) +
         0.10 * Math.sin(2 * Math.PI * 784.0 * t);
       data[i] = sig * env * 0.45;
+    }
+    return buf;
+  }
+
+  private synthNpcHorn(): AudioBuffer {
+    const sr = this.ctx!.sampleRate;
+    const frames = Math.floor(sr * 0.28);
+    const buf = this.ctx!.createBuffer(1, frames, sr);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < frames; i++) {
+      const t = i / sr;
+      let env = 1.0;
+      if (t < 0.015) env = t / 0.015;
+      else if (t > 0.21) env = Math.max(0, (0.28 - t) / 0.07);
+      const sig =
+        0.52 * Math.sin(2 * Math.PI * 440.0 * t) +
+        0.48 * Math.sin(2 * Math.PI * 554.37 * t);
+      data[i] = sig * env * 0.36;
     }
     return buf;
   }

@@ -266,6 +266,29 @@ test "city props generation and traffic light phase cycle" {
         assert traffic_light_phase(tl, 5.0) == 0
         assert traffic_light_phase(tl, 15.0) == 1
         assert traffic_light_phase(tl, 20.0) == 2
+
+        // Verify full 6-phase controller & all-red clearance intervals
+        assert traffic_light_full_phase(tl, 5.0) == 0
+        assert traffic_light_full_phase(tl, 15.0) == 1
+        assert traffic_light_full_phase(tl, 17.5) == 2
+        assert traffic_light_full_phase(tl, 22.0) == 3
+        assert traffic_light_full_phase(tl, 30.5) == 4
+        assert traffic_light_full_phase(tl, 33.0) == 5
+
+        // Cross street is red during main green/yellow and all-red clearance, green during phase 3
+        assert traffic_light_cross_phase(tl, 5.0) == 2
+        assert traffic_light_cross_phase(tl, 17.5) == 2
+        assert traffic_light_cross_phase(tl, 22.0) == 0
+        assert traffic_light_cross_phase(tl, 30.5) == 1
+        assert traffic_light_cross_phase(tl, 33.0) == 2
+
+        // Mutual exclusion invariant across entire 34s cycle
+        for s_i in 0..68 {
+            let t = s_i.to_f64() * 0.5
+            let mp = traffic_light_phase(tl, t)
+            let cp = traffic_light_cross_phase(tl, t)
+            assert !(mp != 2 && cp != 2)
+        }
     }
 }
 
@@ -282,8 +305,11 @@ test "bidirectional traffic stops for red lights and detects collisions" {
             phase_offset: 0.0,
         },
     ]
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = []
     let bus = make_bus_state(2.4, 100.0, 0.0, 0.0)
-    let cars = init_traffic(route, 500.0, bus, parked)
+    let cars = init_traffic(route, 500.0, bus, parked, 17.2)
     assert cars.len() > 10
 
     // No AI car spawns inside or near the bus (>= 40m clearance)
@@ -295,15 +321,18 @@ test "bidirectional traffic stops for red lights and detects collisions" {
 
     // Place car 0 right before the red traffic light (t=20 -> phase 2 = red)
     let c0 = cars[0]
+    c0.active = true
+    c0.ai_mode = AI_MODE_CRUISE
     c0.direction = 1
     c0.route_dist = 48.0
     c0.lane_offset = 2.0
+    c0.target_lane = 2.0
     c0.speed = 10.0
     c0.x = 2.0
     c0.z = 48.0
     cars[0] = c0
     let prev_v = cars[0].speed
-    update_traffic(mut cars, route, 500.0, bus, parked, tlights, 20.0, false, 0.4)
+    let _tev = update_traffic(mut cars, route, 500.0, bus, parked, tlights, stops, crosswalks, junctions, 20.0, 17.2, false, 0.4)
     assert cars[0].speed < prev_v
     assert cars[0].braking
 
@@ -699,4 +728,429 @@ test "wasm door sound plays on open only" {
     assert (audio_close & 4) == 0
 
     sim_destroy(ah)
+}
+
+
+test "npc vehicle OBB dimensions match three.js mesh scales" {
+    assert vehicle_half_w(0) > 0.91 && vehicle_half_w(0) < 0.94
+    assert vehicle_half_l(0) > 2.08 && vehicle_half_l(0) < 2.12
+    assert vehicle_half_w(2) > 0.99 && vehicle_half_w(2) < 1.01
+    assert vehicle_half_l(2) > 2.75 && vehicle_half_l(2) < 2.79
+    assert vehicle_half_w(3) > 1.17 && vehicle_half_w(3) < 1.19
+    assert vehicle_half_l(3) > 4.81 && vehicle_half_l(3) < 4.85
+    assert vehicle_half_w(4) > 1.12 && vehicle_half_w(4) < 1.14
+    assert vehicle_half_l(4) > 3.55 && vehicle_half_l(4) < 3.59
+}
+
+test "idm car following stops safely behind leader and slows for sharp curves" {
+    let dec = compute_idm_accel(14.0, 15.0, 6.0, 14.0, 2.8, 1.45, 2.1, 2.8)
+    assert dec < -3.0
+
+    // Sharp 90-degree curve at z=100
+    let curved = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 100.0 0\n100.0 100.0 100.0 0\n")?
+    let bus = make_bus_state(-2.0, 100.0, 0.0, 0.0)
+    let parked: Vec<ParkedCar> = []
+    let tlights: Vec<TrafficLight> = []
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = []
+
+    let cars = init_traffic(curved, 200.0, bus, parked, 13.0)
+    assert cars.len() >= 2
+    for i in 0..cars.len() {
+        let c = cars[i]
+        c.active = i == 0
+        cars[i] = c
+    }
+
+    let c0 = cars[0]
+    c0.active = true
+    c0.ai_mode = AI_MODE_CRUISE
+    c0.direction = 1
+    c0.route_dist = 74.0
+    c0.lane_offset = 2.0
+    c0.target_lane = 2.0
+    c0.base_lane = 2.0
+    c0.speed = 18.0
+    c0.target_speed = 18.0
+    c0.driver_style = DRIVER_NORMAL
+    cars[0] = c0
+
+    for step in 0..25 {
+        let _tev = update_traffic(mut cars, curved, 200.0, bus, parked, tlights, stops, crosswalks, junctions, step.to_f64() * 0.05, 13.0, false, 0.05)
+    }
+    assert cars[0].speed < 15.0
+
+    // Leader-follower test on straight route
+    let straight = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 400.0 0\n")?
+    let fcars = init_traffic(straight, 400.0, bus, parked, 13.0)
+    for i in 0..fcars.len() {
+        let c = fcars[i]
+        c.active = i < 2
+        fcars[i] = c
+    }
+    let lead = fcars[0]
+    lead.active = true
+    lead.ai_mode = AI_MODE_CURB_STOP
+    lead.mode_timer = 20.0
+    lead.direction = 1
+    lead.route_dist = 130.0
+    lead.lane_offset = 4.8
+    lead.target_lane = 5.15
+    lead.base_lane = 4.8
+    lead.speed = 0.0
+    fcars[0] = lead
+
+    let fol = fcars[1]
+    fol.active = true
+    fol.ai_mode = AI_MODE_CRUISE
+    fol.direction = 1
+    fol.route_dist = 95.0
+    fol.lane_offset = 2.0
+    fol.target_lane = 2.0
+    fol.base_lane = 2.0
+    fol.speed = 12.0
+    fol.target_speed = 12.0
+    fcars[1] = fol
+
+    // Put follower in same right lane (4.8) with lane_cooldown so it brakes via IDM rather than changing lanes
+    let fol2 = fcars[1]
+    fol2.lane_offset = 4.8
+    fol2.target_lane = 4.8
+    fol2.lane_cooldown = 20.0
+    fcars[1] = fol2
+
+    for step in 0..140 {
+        let _tev = update_traffic(mut fcars, straight, 400.0, bus, parked, tlights, stops, crosswalks, junctions, step.to_f64() * 0.05, 13.0, false, 0.05)
+    }
+    assert fcars[1].route_dist < fcars[0].route_dist - 4.0
+    assert fcars[1].speed < 1.0
+}
+
+test "mobil lane change overtakes stopped bus in right stop bay" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 500.0 0\n")?
+    let bus = make_bus_state(-4.6, 100.0, 120.0, 0.0)
+    bus.route_dist = 120.0
+    bus.speed = 0.0
+    bus.doors_open = true
+
+    let parked: Vec<ParkedCar> = []
+    let tlights: Vec<TrafficLight> = []
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = []
+
+    let cars = init_traffic(route, 500.0, bus, parked, 13.0)
+    for i in 0..cars.len() {
+        let c = cars[i]
+        c.active = i == 0
+        cars[i] = c
+    }
+
+    let c0 = cars[0]
+    c0.active = true
+    c0.ai_mode = AI_MODE_CRUISE
+    c0.direction = 1
+    c0.route_dist = 92.0
+    c0.lane_offset = 4.8
+    c0.target_lane = 4.8
+    c0.base_lane = 4.8
+    c0.speed = 12.0
+    c0.target_speed = 12.0
+    c0.lane_cooldown = 0.0
+    c0.vehicle_type = 1
+    cars[0] = c0
+
+    let saw_left_blinker = false
+    let min_lane: f64 = 10.0
+    for step in 0..140 {
+        let _tev = update_traffic(mut cars, route, 500.0, bus, parked, tlights, stops, crosswalks, junctions, step.to_f64() * 0.05, 13.0, false, 0.05)
+        if cars[0].left_blinker || cars[0].ai_mode == AI_MODE_LANE_CHANGE {
+            saw_left_blinker = true
+        }
+        if cars[0].lane_offset < min_lane {
+            min_lane = cars[0].lane_offset
+        }
+    }
+    assert saw_left_blinker
+    assert cars[0].route_dist > 125.0
+    assert min_lane < 3.0
+}
+
+test "forward traffic yields when bus signals left to exit stop bay" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 500.0 0\n")?
+    let bus = make_bus_state(-4.4, 100.0, 120.0, 0.0)
+    bus.route_dist = 120.0
+    bus.speed = 0.5
+    bus.left_signal = true
+
+    let parked: Vec<ParkedCar> = []
+    let tlights: Vec<TrafficLight> = []
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = []
+
+    let cars = init_traffic(route, 500.0, bus, parked, 13.0)
+    for i in 0..cars.len() {
+        let c = cars[i]
+        c.active = i == 0
+        cars[i] = c
+    }
+
+    let c0 = cars[0]
+    c0.active = true
+    c0.ai_mode = AI_MODE_CRUISE
+    c0.driver_style = DRIVER_CAUTIOUS
+    c0.direction = 1
+    c0.route_dist = 96.0
+    c0.lane_offset = 2.0
+    c0.target_lane = 2.0
+    c0.base_lane = 2.0
+    c0.speed = 12.0
+    c0.target_speed = 12.0
+    c0.lane_cooldown = 10.0
+    cars[0] = c0
+
+    for step in 0..24 {
+        let _tev = update_traffic(mut cars, route, 500.0, bus, parked, tlights, stops, crosswalks, junctions, step.to_f64() * 0.05, 13.0, false, 0.05)
+    }
+    assert cars[0].speed < 10.0
+}
+
+test "oncoming traffic brakes flashes horns and evades encroaching bus" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 500.0 0\n")?
+    // Bus at x=+2.2 on +Z route has bus_lat = -2.2 (encroaching oncoming lane)
+    let bus = make_bus_state(2.2, 100.0, 80.0, 0.0)
+    bus.route_dist = 80.0
+    bus.speed = 6.0
+
+    let parked: Vec<ParkedCar> = []
+    let tlights: Vec<TrafficLight> = []
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = []
+
+    let cars = init_traffic(route, 500.0, bus, parked, 13.0)
+    for i in 0..cars.len() {
+        let c = cars[i]
+        c.active = i == 0
+        cars[i] = c
+    }
+
+    let c0 = cars[0]
+    c0.active = true
+    c0.ai_mode = AI_MODE_CRUISE
+    c0.direction = -1
+    c0.route_dist = 120.0
+    c0.lane_offset = -2.2
+    c0.target_lane = -2.2
+    c0.base_lane = -2.2
+    c0.speed = 14.0
+    c0.target_speed = 14.0
+    c0.lane_cooldown = 10.0
+    cars[0] = c0
+
+    let horn_heard = false
+    for step in 0..12 {
+        let tev = update_traffic(mut cars, route, 500.0, bus, parked, tlights, stops, crosswalks, junctions, step.to_f64() * 0.05, 13.0, false, 0.05)
+        if tev.npc_horn {
+            horn_heard = true
+        }
+    }
+    assert horn_heard
+    assert cars[0].flash_timer > 0.0
+    assert cars[0].speed < 11.5
+    assert cars[0].target_lane < -5.0
+}
+
+test "signalized junction cross traffic obeys all-red and green phases and extracts real junctions" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 500.0 0\n")?
+    let bus = make_bus_state(-2.4, 100.0, 20.0, 0.0)
+    let parked: Vec<ParkedCar> = []
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let tlights: Vec<TrafficLight> = [
+        TrafficLight { x: 7.8, y: 100.0, z: 120.0, yaw_deg: 0.0, route_dist: 120.0, phase_offset: 0.0 },
+    ]
+    let side_roads: Vec<RoadSeg> = [
+        RoadSeg { x1: -25.0, y1: 100.0, z1: 120.0, x2: 25.0, y2: 100.0, z2: 120.0, half_width: 4.0, road_class: 2, is_bridge: false },
+    ]
+    let junctions = build_traffic_junctions(route, side_roads, tlights)
+    assert junctions.len() == 1
+    assert junctions[0].has_signal
+
+    let cars = init_traffic(route, 500.0, bus, parked, 13.0)
+    for i in 0..cars.len() {
+        let c = cars[i]
+        c.active = i == 0
+        cars[i] = c
+    }
+
+    let c0 = cars[0]
+    c0.active = true
+    c0.ai_mode = AI_MODE_CROSS_STRAIGHT
+    c0.junction_idx = 0
+    c0.cross_dir = 1.0
+    c0.cross_s = -16.0
+    c0.speed = 9.0
+    cars[0] = c0
+
+    // All-red phase at sim_time = 17.5 -> cross_phase = 2 (RED) -> stops before -9.5
+    for step in 0..20 {
+        let _tev = update_traffic(mut cars, route, 500.0, bus, parked, tlights, stops, crosswalks, junctions, 17.5 + step.to_f64() * 0.05, 13.0, false, 0.05)
+    }
+    assert cars[0].speed < 3.0
+    assert cars[0].cross_s < -8.0
+
+    // Cross-green phase at sim_time = 20.0 -> cross_phase = 0 (GREEN) -> crosses intersection
+    for step in 0..80 {
+        let _tev = update_traffic(mut cars, route, 500.0, bus, parked, tlights, stops, crosswalks, junctions, 20.0 + step.to_f64() * 0.05, 13.0, false, 0.05)
+    }
+    assert cars[0].cross_s > 0.0 || cars[0].ai_mode == AI_MODE_CRUISE
+
+    provide { std.sys.Host } {
+        let world = load_world_data()?
+        let real_j = build_traffic_junctions(world.route, world.side_roads, world.osm_tlights)
+        assert real_j.len() > 20
+    }
+}
+
+test "time of day traffic density scales between rush hour midday and night" {
+    assert target_traffic_count(17.5) > target_traffic_count(13.0)
+    assert target_traffic_count(13.0) > target_traffic_count(3.0)
+
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 600.0 0\n")?
+    let bus = make_bus_state(-2.4, 100.0, 200.0, 0.0)
+    bus.route_dist = 200.0
+    let parked: Vec<ParkedCar> = []
+    let tlights: Vec<TrafficLight> = []
+    let stops: Vec<Stop> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let junctions: Vec<TrafficJunction> = []
+
+    let cars = init_traffic(route, 600.0, bus, parked, 17.5)
+    let rush_active: u64 = 0
+    for i in 0..cars.len() {
+        if cars[i].active { rush_active += 1 }
+    }
+    assert rush_active > 55
+
+    for step in 0..40 {
+        let _tev = update_traffic(mut cars, route, 600.0, bus, parked, tlights, stops, crosswalks, junctions, step.to_f64() * 0.05, 3.0, false, 0.05)
+    }
+    let night_active: u64 = 0
+    for i in 0..cars.len() {
+        if cars[i].active { night_active += 1 }
+    }
+    assert night_active < rush_active
+}
+
+test "bus traffic collision penalizes comfort score and triggers incident hazard" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 400.0 0\n")?
+    let bus = make_bus_state(0.0, 100.0, 0.0, 0.0)
+    bus.speed = 12.0
+    bus.comfort_score = 100.0
+    let parked: Vec<ParkedCar> = []
+    let cars = init_traffic(route, 400.0, bus, parked, 13.0)
+    for i in 0..cars.len() {
+        let c = cars[i]
+        c.active = i == 0
+        cars[i] = c
+    }
+
+    let c0 = cars[0]
+    c0.active = true
+    c0.ai_mode = AI_MODE_CRUISE
+    c0.vehicle_type = 1
+    c0.x = 0.0
+    c0.y = 100.0
+    c0.z = 6.2
+    c0.yaw_deg = 0.0
+    c0.speed = 2.0
+    cars[0] = c0
+
+    let hit = resolve_traffic_collisions(mut bus, mut cars, route)
+    assert hit
+    assert bus.comfort_score < 100.0
+    assert bus.harsh_g_timer > 0.0
+    assert cars[0].ai_mode == AI_MODE_INCIDENT_HAZARD
+    assert cars[0].hazard
+}
+
+test "1000-tick multi-vehicle curved route stress test stays finite and deadlock-free" {
+    let route = parse_route_text("0.0 100.0 0.0 0\n0.0 100.0 350.0 0\n200.0 104.0 650.0 0\n200.0 102.0 1200.0 0\n")?
+    let total_len = route[route.len() - 1].cum_dist
+    let stops: Vec<Stop> = [
+        Stop { x: -4.5, y: 100.0, z: 220.0, is_major: true, route_dist: 220.0, name: "Stop A" },
+        Stop { x: 195.5, y: 102.0, z: 850.0, is_major: false, route_dist: 850.0, name: "Stop B" },
+    ]
+    let parked = generate_parked_cars(route, stops)
+    let tlights: Vec<TrafficLight> = [
+        TrafficLight { x: 7.8, y: 100.0, z: 300.0, yaw_deg: 0.0, route_dist: 300.0, phase_offset: 0.0 },
+        TrafficLight { x: 207.8, y: 102.0, z: 920.0, yaw_deg: 0.0, route_dist: 920.0, phase_offset: 12.0 },
+    ]
+    let crosswalks: Vec<CrosswalkProp> = [
+        CrosswalkProp { x: 0.0, y: 100.0, z: 292.0, yaw_deg: 0.0 },
+    ]
+    let side_roads: Vec<RoadSeg> = [
+        RoadSeg { x1: -28.0, y1: 100.0, z1: 300.0, x2: 28.0, y2: 100.0, z2: 300.0, half_width: 4.0, road_class: 2, is_bridge: false },
+        RoadSeg { x1: 172.0, y1: 102.0, z1: 920.0, x2: 228.0, y2: 102.0, z2: 920.0, half_width: 4.0, road_class: 2, is_bridge: false },
+    ]
+    let junctions = build_traffic_junctions(route, side_roads, tlights)
+    let bus = make_bus_state(-2.4, 100.0, 20.0, 0.0)
+    bus.route_dist = 20.0
+    let cars = init_traffic(route, total_len, bus, parked, 17.5)
+
+    for tick in 0..1000 {
+        let sim_t = tick.to_f64() * 0.05
+        // Advance player bus smoothly along corridor with periodic right-lane stop pauses
+        let bus_rd = std.f64.min(total_len - 30.0, 20.0 + sim_t * 10.0)
+        let bp = sample_route_at_dist(route, bus_rd, bus.seg_idx)
+        let is_stop_pause = bus_rd > 215.0 && bus_rd < 245.0
+        let lat = if is_stop_pause { 4.5 } else { 2.4 }
+        bus.x = bp.x + (-bp.fz) * lat
+        bus.y = bp.y
+        bus.z = bp.z + bp.fx * lat
+        bus.yaw = std.f64.atan2(bp.fx, bp.fz)
+        bus.speed = if is_stop_pause { 0.0 } else { 10.0 }
+        bus.left_signal = bus_rd >= 240.0 && bus_rd <= 245.0
+        bus.route_dist = bus_rd
+        bus.seg_idx = bp.seg_idx
+
+        let _tev = update_traffic(mut cars, route, total_len, bus, parked, tlights, stops, crosswalks, junctions, sim_t, 17.5, false, 0.05)
+        let _thit = resolve_traffic_collisions(mut bus, mut cars, route)
+    }
+
+    let active_checked: u64 = 0
+    for i in 0..cars.len() {
+        let c = cars[i]
+        if !c.active {
+            continue
+        }
+        active_checked += 1
+        assert std.f64.is_finite(c.x)
+        assert std.f64.is_finite(c.y)
+        assert std.f64.is_finite(c.z)
+        assert std.f64.is_finite(c.yaw_deg)
+        assert std.f64.is_finite(c.pitch_deg)
+        assert std.f64.is_finite(c.speed)
+        assert c.speed >= 0.0 && c.speed <= 25.0
+        assert c.stuck_timer <= 7.0
+    }
+    assert active_checked > 40
+
+    // No two active cars have deep unresolved OBB overlap
+    for i in 0..cars.len() {
+        if !cars[i].active { continue }
+        let obb_a = make_obb(cars[i].x, cars[i].z, cars[i].yaw_deg * std.f64.PI / 180.0, vehicle_half_w(cars[i].vehicle_type), vehicle_half_l(cars[i].vehicle_type))
+        for j in (i + 1)..cars.len() {
+            if !cars[j].active { continue }
+            let dx = cars[i].x - cars[j].x
+            let dz = cars[i].z - cars[j].z
+            if dx * dx + dz * dz > 12.0 * 12.0 { continue }
+            let obb_b = make_obb(cars[j].x, cars[j].z, cars[j].yaw_deg * std.f64.PI / 180.0, vehicle_half_w(cars[j].vehicle_type), vehicle_half_l(cars[j].vehicle_type))
+            let col = test_obb_overlap(obb_a, obb_b)
+            assert !col.hit || col.depth <= 0.50
+        }
+    }
 }

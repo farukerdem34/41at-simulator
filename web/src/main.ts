@@ -162,6 +162,7 @@ async function bootstrap(): Promise<void> {
         post,
         hud,
         activeWorld,
+        input.isAiDebugEnabled(),
       );
       requestAnimationFrame(tick);
     };
@@ -198,6 +199,7 @@ function applyCameraAndRender(
   post: RetroPostPipeline,
   hud: RetroHudRenderer,
   staticWorld: ReturnType<WasmSimBridge['extractStaticWorld']>,
+  aiDebug = false,
 ): void {
   const fovy = state.firstPerson ? 72 : 55;
   if (camera.fov !== fovy) {
@@ -216,13 +218,14 @@ function applyCameraAndRender(
   const traffic = bridge.readTraffic();
   const peds = bridge.readPedestrians();
   const rain = bridge.readRainDrops();
+  const tlightPhases = bridge.readTrafficLightPhases();
 
   worldMgr.update(state, scene);
   busRig.update(state);
-  dynMgr.update(scene, state, traffic, peds, rain);
+  dynMgr.update(scene, state, traffic, peds, rain, tlightPhases);
 
   post.render(renderer, scene, camera);
-  hud.render(state, staticWorld, traffic);
+  hud.render(state, staticWorld, traffic, camera, aiDebug);
 }
 
 void bootstrap();
