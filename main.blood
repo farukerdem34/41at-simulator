@@ -34,8 +34,107 @@ fn load_first_sound(candidates: [str]) -> i32 needs { Rl } {
     -1
 }
 
+fn find_stop_dist_kw(stops: [Stop], kw: str, fallback: f64) -> f64 {
+    for i in 0..stops.len() {
+        let low = std.text.ascii_lower_str(to_ascii_tr(stops[i].name))
+        if low.contains(kw) {
+            return stops[i].route_dist
+        }
+    }
+    fallback
+}
+
+fn find_halic_bridge_dist(route: [RoutePoint], fallback: f64) -> f64 {
+    let sum_d: f64 = 0.0
+    let cnt: u64 = 0
+    for i in 0..route.len() {
+        let p = route[i]
+        if p.is_bridge && p.x > -5400.0 && p.x < -4700.0 && p.z > 8300.0 && p.z < 9250.0 {
+            sum_d += p.cum_dist
+            cnt += 1
+        }
+    }
+    if cnt > 0 {
+        sum_d / cnt.to_f64()
+    } else {
+        fallback
+    }
+}
+
+fn capture_viewpoint(
+    world: WorldData,
+    parked_cars: [ParkedCar],
+    traffic_cars: [TrafficCar],
+    pedestrians: [Pedestrian],
+    lamps: [StreetLamp],
+    trees: [TreeProp],
+    tlights: [TrafficLight],
+    landmarks: LandmarkSet,
+    drops: [RainDrop],
+    bus_model: i32,
+    dist: f64,
+    shot_path: str,
+) needs { Rl } {
+    let pose = sample_route_at_dist(world.route, dist, 0)
+    let yaw = std.f64.atan2(pose.fx, pose.fz)
+    let rx = -pose.fz
+    let rz = pose.fx
+    let bus = make_bus_state(pose.x + rx * 2.4, pose.y, pose.z + rz * 2.4, yaw)
+    let s = sample_route_pose(world.route, bus.x, bus.z, bus.yaw, pose.seg_idx)
+    bus.y = s.y
+    bus.pitch = s.pitch
+    bus.slope_pct = s.slope_pct
+    bus.route_dist = dist
+    bus.seg_idx = pose.seg_idx
+
+    let cam = CameraState {
+        px: bus.x - pose.fx * 24.0,
+        py: bus.y + 12.0,
+        pz: bus.z - pose.fz * 24.0,
+        tx: bus.x + pose.fx * 26.0,
+        ty: bus.y + 3.0,
+        tz: bus.z + pose.fz * 26.0,
+        first_person: false,
+        look_yaw: 0.0,
+        look_pitch: 0.0,
+        roll: 0.0,
+    }
+    let trip = new_trip_state(world.stops, bus)
+    for si in 0..world.stops.len() {
+        if world.stops[si].route_dist >= dist - 5.0 {
+            trip.next_stop_idx = si
+            let st = world.stops[si]
+            trip.dist_to_stop = std.f64.sqrt((st.x - bus.x) * (st.x - bus.x) + (st.z - bus.z) * (st.z - bus.z))
+            break
+        }
+    }
+    let atmo = compute_atmosphere(14.5, false)
+    let hud_opts = HudOptions {
+        is_wet: false,
+        handbrake: false,
+        show_hud: true,
+        show_help: false,
+    }
+    for _f in 0..2 {
+        Rl.begin_drawing()
+        render_world_scene(world, bus, cam, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, landmarks, drops, trip, atmo, false, 1.0, bus_model)
+        render_hud(world, bus, traffic_cars, trip, hud_opts, 14.5, 1.0)
+        Rl.end_drawing()
+    }
+    Rl.take_screenshot(std.bytes.of_str(shot_path))
+}
+
 pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
     provide { std.sys.Host, Rl } {
+        let args = std.os.args()
+        let capture_views = for ai in 0..args.len() {
+            if args[ai] == "--capture-views" {
+                break true
+            }
+        } else {
+            false
+        }
+
         let world = load_world_data()?
         let bus = initial_bus_state(world)
         let fx = std.f64.sin(bus.yaw)
@@ -59,8 +158,15 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
         let pedestrians = init_pedestrians(world.route, world.stops, world.total_length, bus.route_dist)
         let lamps = generate_street_lamps(world.route)
         let trees = generate_trees(world.route, world.stops)
-        let tlights = generate_traffic_lights(world.route, world.stops)
-        let landmarks = generate_landmarks(world.route, world.stops)
+        for ti in 0..world.osm_trees.len() {
+            trees.push(world.osm_trees[ti])
+        }
+        let tlights = if world.osm_tlights.len() > 0 {
+            world.osm_tlights
+        } else {
+            generate_traffic_lights(world.route, world.stops)
+        }
+        let landmarks = generate_real_landmarks(world)
         let rain_drops = init_rain_drops(180, bus.x, bus.y, bus.z)
         let trip = new_trip_state(world.stops, bus)
         let rain_override = false
@@ -70,11 +176,36 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
 
         let title_bytes = std.bytes.of_str("41AT Istanbul - Ayazaga -> Davutpasa YTU")
         Rl.init_window(1280, 720, title_bytes)
+        if !Rl.is_window_ready() {
+            std.sys.Stdio.eprintln("[warn] Raylib window unavailable (headless or display asleep); skipping graphical run")
+            return
+        }
         Rl.set_target_fps(60)
-        Rl.init_audio()
-
         let glb_bytes = std.bytes.of_str("assets/bus.glb")
         let bus_model = Rl.load_model(glb_bytes)
+
+        if capture_views {
+            std.sys.Fs.make_dir_all("build/shots")?
+            let d_ayazaga: f64 = 60.0
+            let d_maslak = find_stop_dist_kw(world.stops, "levent", world.total_length * 0.25)
+            let d_mecidiyekoy = find_stop_dist_kw(world.stops, "mecidiyekoy", world.total_length * 0.40)
+            let d_halic = find_halic_bridge_dist(world.route, 17000.0)
+            let d_edirnekapi = find_stop_dist_kw(world.stops, "edirnekapi", 18930.0)
+
+            capture_viewpoint(world, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, landmarks, rain_drops, bus_model, d_ayazaga, "build/shots/01_ayazaga.png")
+            capture_viewpoint(world, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, landmarks, rain_drops, bus_model, d_maslak, "build/shots/02_maslak_levent.png")
+            capture_viewpoint(world, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, landmarks, rain_drops, bus_model, d_mecidiyekoy, "build/shots/03_mecidiyekoy.png")
+            capture_viewpoint(world, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, landmarks, rain_drops, bus_model, d_halic, "build/shots/04_halic_bridge.png")
+            capture_viewpoint(world, parked_cars, traffic_cars, pedestrians, lamps, trees, tlights, landmarks, rain_drops, bus_model, d_edirnekapi, "build/shots/05_edirnekapi.png")
+
+            if bus_model >= 0 {
+                Rl.unload_model(bus_model)
+            }
+            Rl.close_window()
+            return
+        }
+
+        Rl.init_audio()
 
         let akbil_h = load_first_sound(["assets/sfx/akbil.wav", "assets/sfx/akbil_sesi.wav"])
         let kapi_h = load_first_sound(["assets/sfx/kapi.wav", "assets/sfx/kapi_acilma_kapanma_sesi.wav"])

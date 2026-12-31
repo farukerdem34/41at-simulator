@@ -1,5 +1,9 @@
 .blood/
 build/
+build/shots/
+.venv/
+data/raw/
+data/turkey-*.osm.pbf
 *.exe
 *.dll
 *.pdb

@@ -33,6 +33,13 @@ test "load generated 41at dat files" {
         assert world.stops.len() >= 50
         assert world.buildings.len() > 1000
         assert world.total_length > 20000.0
+        assert world.terrain.len() > 5000
+        assert world.poly_buildings.len() > 2000
+        assert world.side_roads.len() > 1000
+        assert world.water_tris.len() > 100
+        assert world.park_tris.len() > 1000
+        assert world.osm_tlights.len() > 10
+        assert world.osm_walls.len() > 10
     }
 }
 
@@ -370,4 +377,43 @@ test "heading-up GPS minimap projection places ahead points above center" {
     assert ay < 634
     assert rx > 86
     assert ry == 634
+}
+
+test "parse real world terrain, poly buildings, roads, water, parks, and osm props" {
+    let terr = parse_terrain_text("# hdr\n0.0 0.0 25.0 25.0 10.0 11.0 12.0 13.0 1\n")?
+    assert terr.len() == 1
+    assert terr[0].land_type == 1
+    assert terr[0].y11 > 11.9
+
+    let pb = parse_poly_buildings_text(
+        "B 5.0 12.0 5.0 7.0 24.0 0 2 4 2\nV 0.0 0.0 10.0 0.0 10.0 10.0 0.0 10.0\nT 0 1 2 0 2 3\n",
+    )?
+    assert pb.buildings.len() == 1
+    assert pb.buildings[0].v_count == 4
+    assert pb.buildings[0].t_count == 2
+    assert pb.vx.len() == 4
+    assert pb.tri_c[1] == 3
+
+    let rds = parse_roads_text("0.0 10.0 0.0 50.0 12.0 0.0 5.2 1 1\n")?
+    assert rds.len() == 1
+    assert rds[0].is_bridge
+    assert rds[0].road_class == 1
+
+    let wt = parse_water_text("0.0 0.0 10.0 0.0 10.0 10.0 0.0\n")?
+    assert wt.len() == 1
+    assert wt[0].water_y < 0.1
+
+    let pk = parse_parks_text("0.0 5.0 0.0 10.0 5.0 0.0 10.0 5.0 10.0 2\n")?
+    assert pk.len() == 1
+    assert pk[0].kind == 2
+
+    let route = parse_route_text("0.0 10.0 0.0 0\n0.0 10.0 100.0 0\n")?
+    let props = parse_osm_props_text(
+        "TL 5.0 10.0 50.0 0.0 50.0 7.0\nCW 0.0 10.0 30.0 0.0\nTR 15.0 10.0 20.0 8.5 1\nWL -20.0 10.0 0.0 -20.0 10.0 40.0 11.5\n",
+        route,
+    )?
+    assert props.tlights.len() == 1
+    assert props.crosswalks.len() == 1
+    assert props.trees.len() == 1
+    assert props.walls.len() == 1
 }

@@ -288,6 +288,10 @@ bool rl_window_should_close(void) {
     return WindowShouldClose();
 }
 
+bool rl_is_window_ready(void) {
+    return IsWindowReady();
+}
+
 void rl_set_target_fps(int32_t fps) {
     SetTargetFPS((int)fps);
 }
@@ -481,15 +485,18 @@ static void draw_ribbon_strip(
     float off_a, float off_b, float dy_a, float dy_b,
     uint8_t r, uint8_t g, uint8_t b
 ) {
-    uint8_t ar, ag, ab;
-    apply_atmo_color((x1 + x2) * 0.5f, (y1 + y2) * 0.5f, (z1 + z2) * 0.5f, r, g, b, &ar, &ag, &ab);
-    draw_quad_xz(
-        x1 + rx1 * off_a, y1 + dy_a, z1 + rz1 * off_a,
-        x1 + rx1 * off_b, y1 + dy_b, z1 + rz1 * off_b,
-        x2 + rx2 * off_b, y2 + dy_b, z2 + rz2 * off_b,
-        x2 + rx2 * off_a, y2 + dy_a, z2 + rz2 * off_a,
-        ar, ag, ab, 255
-    );
+    uint8_t ar1, ag1, ab1, ar2, ag2, ab2;
+    apply_atmo_color(x1, y1, z1, r, g, b, &ar1, &ag1, &ab1);
+    apply_atmo_color(x2, y2, z2, r, g, b, &ar2, &ag2, &ab2);
+    rlBegin(RL_QUADS);
+    rlNormal3f(0.0f, 1.0f, 0.0f);
+    rlColor4ub(ar1, ag1, ab1, 255);
+    rlVertex3f(x1 + rx1 * off_a, y1 + dy_a, z1 + rz1 * off_a);
+    rlVertex3f(x1 + rx1 * off_b, y1 + dy_b, z1 + rz1 * off_b);
+    rlColor4ub(ar2, ag2, ab2, 255);
+    rlVertex3f(x2 + rx2 * off_b, y2 + dy_b, z2 + rz2 * off_b);
+    rlVertex3f(x2 + rx2 * off_a, y2 + dy_a, z2 + rz2 * off_a);
+    rlEnd();
 }
 
 // Non-overlapping, miter-joined road cross section: zero Z-fighting and zero corner gaps.
@@ -512,12 +519,12 @@ void rl_draw_road_ribbon_seg(
     float d_hi = lane_mid + 0.11f;
     float ay = 0.02f;
 
-    // Left terrain embankment skirt (-92m .. -10.6m)
-    uint8_t er = is_wet ? 60 : 80;
-    uint8_t eg = is_wet ? 80 : 104;
-    uint8_t eb = is_wet ? 54 : 68;
+    // Left terrain shoulder skirt blending sidewalk edge into COP30 DEM
+    uint8_t er = is_wet ? 68 : 90;
+    uint8_t eg = is_wet ? 78 : 100;
+    uint8_t eb = is_wet ? 64 : 82;
     float sw_outer = half_width + 3.4f;
-    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -92.0f, -sw_outer, -7.5f, 0.16f, er, eg, eb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -sw_outer - 4.5f, -sw_outer, -2.5f, 0.16f, er, eg, eb);
 
     // Left sidewalk & sloped 3D granite curb
     uint8_t sr = is_wet ? 114 : 148;
@@ -545,8 +552,8 @@ void rl_draw_road_ribbon_seg(
     draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, half_width, half_width + 0.30f, ay, 0.16f, 118, 120, 126);
     draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, half_width + 0.30f, sw_outer, 0.16f, 0.16f, sr, sg, sb);
 
-    // Right terrain embankment skirt (+10.6m .. +92m)
-    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, sw_outer, 92.0f, 0.16f, -7.5f, er, eg, eb);
+    // Right terrain shoulder skirt blending sidewalk edge into COP30 DEM
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, sw_outer, sw_outer + 4.5f, 0.16f, -2.5f, er, eg, eb);
 }
 
 void rl_draw_road_segment_v2(
@@ -1471,4 +1478,383 @@ void rl_draw_text(const uint8_t *ptr, size_t len, int32_t x, int32_t y, int32_t 
     char buf[512];
     copy_cstr(ptr, len, buf, sizeof(buf));
     DrawText(buf, (int)x, (int)y, (int)font_size, make_color(r, g, b, a));
+}
+
+void rl_take_screenshot(const uint8_t *path_ptr, size_t path_len) {
+    char path[512];
+    copy_cstr(path_ptr, path_len, path, sizeof(path));
+    TakeScreenshot(path);
+}
+
+void rl_draw_terrain_quad(
+    float x0, float z0, float x1, float z1,
+    float y00, float y10, float y11, float y01,
+    int32_t land_type, bool is_wet
+) {
+    uint8_t br, bg, bb;
+    if (land_type == 2) {
+        br = 26; bg = 74; bb = 104;
+    } else if (land_type == 1) {
+        br = is_wet ? 50 : 68;
+        bg = is_wet ? 88 : 114;
+        bb = is_wet ? 46 : 60;
+    } else {
+        br = is_wet ? 70 : 94;
+        bg = is_wet ? 80 : 104;
+        bb = is_wet ? 66 : 86;
+    }
+
+    float dx = x1 - x0;
+    float dz = z1 - z0;
+    float nx = (dx > 0.01f) ? (((y00 - y10) + (y01 - y11)) * 0.5f / dx) : 0.0f;
+    float nz = (dz > 0.01f) ? (((y00 - y01) + (y10 - y11)) * 0.5f / dz) : 0.0f;
+    float ny = 1.0f;
+    float nlen = sqrtf(nx * nx + ny * ny + nz * nz);
+    if (nlen > 0.001f) { nx /= nlen; ny /= nlen; nz /= nlen; }
+
+    float sun_dot = nx * 0.48f + ny * 0.78f + nz * 0.40f;
+    float shade = 0.74f + 0.34f * fmaxf(-0.35f, fminf(1.0f, sun_dot));
+
+    float cx = 0.5f * (x0 + x1);
+    float cz = 0.5f * (z0 + z1);
+    float cy = 0.25f * (y00 + y10 + y11 + y01);
+    uint8_t ar, ag, ab;
+    apply_atmo_color(
+        cx, cy, cz,
+        clamp_u8((float)br * shade),
+        clamp_u8((float)bg * shade),
+        clamp_u8((float)bb * shade),
+        &ar, &ag, &ab
+    );
+
+    rlBegin(RL_TRIANGLES);
+    rlColor4ub(ar, ag, ab, 255);
+    rlNormal3f(nx, ny, nz);
+    rlVertex3f(x0, y00, z0);
+    rlVertex3f(x0, y01, z1);
+    rlVertex3f(x1, y11, z1);
+
+    rlVertex3f(x0, y00, z0);
+    rlVertex3f(x1, y11, z1);
+    rlVertex3f(x1, y10, z0);
+    rlEnd();
+}
+
+void rl_draw_tri3d(
+    float x1, float y1, float z1,
+    float x2, float y2, float z2,
+    float x3, float y3, float z3,
+    uint8_t r, uint8_t g, uint8_t b, uint8_t a
+) {
+    float cx = (x1 + x2 + x3) / 3.0f;
+    float cy = (y1 + y2 + y3) / 3.0f;
+    float cz = (z1 + z2 + z3) / 3.0f;
+    uint8_t ar, ag, ab;
+    apply_atmo_color(cx, cy, cz, r, g, b, &ar, &ag, &ab);
+
+    rlDisableBackfaceCulling();
+    rlBegin(RL_TRIANGLES);
+    rlColor4ub(ar, ag, ab, a);
+    rlNormal3f(0.0f, 1.0f, 0.0f);
+    rlVertex3f(x1, y1, z1);
+    rlVertex3f(x2, y2, z2);
+    rlVertex3f(x3, y3, z3);
+    rlEnd();
+    rlEnableBackfaceCulling();
+}
+
+void rl_draw_water_tri(
+    float x1, float z1,
+    float x2, float z2,
+    float x3, float z3,
+    float water_y, double sim_time
+) {
+    float cx = (x1 + x2 + x3) / 3.0f;
+    float cz = (z1 + z2 + z3) / 3.0f;
+    float shimmer = 0.92f + 0.08f * sinf((float)sim_time * 1.6f + cx * 0.03f + cz * 0.03f);
+    uint8_t ar, ag, ab;
+    apply_atmo_color(
+        cx, water_y, cz,
+        clamp_u8(24.0f * shimmer),
+        clamp_u8(84.0f * shimmer),
+        clamp_u8(118.0f * shimmer),
+        &ar, &ag, &ab
+    );
+    rlDisableBackfaceCulling();
+    rlBegin(RL_TRIANGLES);
+    rlColor4ub(ar, ag, ab, 245);
+    rlNormal3f(0.0f, 1.0f, 0.0f);
+    rlVertex3f(x1, water_y, z1);
+    rlVertex3f(x2, water_y, z2);
+    rlVertex3f(x3, water_y, z3);
+    rlEnd();
+    rlEnableBackfaceCulling();
+}
+
+static void draw_wall_band_quad(
+    float x1, float z1, float x2, float z2,
+    float y0, float y1,
+    float nx, float nz,
+    uint8_t r, uint8_t g, uint8_t b,
+    bool lit_window
+) {
+    float mx = 0.5f * (x1 + x2);
+    float mz = 0.5f * (z1 + z2);
+    float my = 0.5f * (y0 + y1);
+    uint8_t ar, ag, ab;
+    if (lit_window) {
+        apply_fog_only(mx, mz, r, g, b, &ar, &ag, &ab);
+    } else {
+        apply_atmo_color(mx, my, mz, r, g, b, &ar, &ag, &ab);
+    }
+    rlBegin(RL_QUADS);
+    rlColor4ub(ar, ag, ab, 255);
+    rlNormal3f(nx, 0.0f, nz);
+    rlVertex3f(x1, y0, z1);
+    rlVertex3f(x1, y1, z1);
+    rlVertex3f(x2, y1, z2);
+    rlVertex3f(x2, y0, z2);
+    rlEnd();
+}
+
+void rl_draw_building_wall(
+    float x1, float z1, float x2, float z2,
+    float base_y, float height,
+    int32_t kind, int32_t color_idx, int32_t seed
+) {
+    float dx = x2 - x1;
+    float dz = z2 - z1;
+    float elen = sqrtf(dx * dx + dz * dz);
+    if (elen < 0.05f) return;
+    float nx = dz / elen;
+    float nz = -dx / elen;
+    float shade = 0.72f + 0.28f * fmaxf(-0.45f, nx * 0.52f + nz * 0.68f);
+
+    float y_bot = base_y - 4.0f;
+    float y_top = base_y + height;
+
+    if (kind == 2) {
+        // Skyscraper glass curtain wall with floor mullion bands
+        uint8_t gr = (color_idx == 0) ? 58 : ((color_idx == 1) ? 70 : 48);
+        uint8_t gg = (color_idx == 0) ? 84 : ((color_idx == 1) ? 94 : 72);
+        uint8_t gb = (color_idx == 0) ? 116 : ((color_idx == 1) ? 112 : 98);
+        float band_h = 4.2f;
+        float cur = y_bot;
+        int floor_i = 0;
+        while (cur < y_top - 0.1f) {
+            float nxt = fminf(y_top, cur + band_h);
+            bool is_mullion = (cur >= base_y) && ((floor_i % 2) == 1) && (nxt - cur > 1.2f);
+            bool lit = is_mullion && (g_night_factor > 0.25f) && (((seed + floor_i + color_idx) % 2) == 0);
+            if (lit) {
+                draw_wall_band_quad(x1, z1, x2, z2, cur, nxt, nx, nz, 232, 204, 138, true);
+            } else if (is_mullion) {
+                draw_wall_band_quad(
+                    x1, z1, x2, z2, cur, nxt, nx, nz,
+                    clamp_u8((float)(gr + 34) * shade),
+                    clamp_u8((float)(gg + 34) * shade),
+                    clamp_u8((float)(gb + 32) * shade),
+                    false
+                );
+            } else {
+                draw_wall_band_quad(
+                    x1, z1, x2, z2, cur, nxt, nx, nz,
+                    clamp_u8((float)gr * shade),
+                    clamp_u8((float)gg * shade),
+                    clamp_u8((float)gb * shade),
+                    false
+                );
+            }
+            cur = nxt;
+            floor_i++;
+        }
+        return;
+    }
+
+    if (kind == 1) {
+        // Mosque limestone wall + subtle window band
+        float mid_lo = base_y + height * 0.40f;
+        float mid_hi = base_y + height * 0.62f;
+        draw_wall_band_quad(x1, z1, x2, z2, y_bot, mid_lo, nx, nz, clamp_u8(232.0f * shade), clamp_u8(222.0f * shade), clamp_u8(202.0f * shade), false);
+        draw_wall_band_quad(x1, z1, x2, z2, mid_lo, mid_hi, nx, nz, clamp_u8(62.0f * shade), clamp_u8(74.0f * shade), clamp_u8(88.0f * shade), false);
+        draw_wall_band_quad(x1, z1, x2, z2, mid_hi, y_top, nx, nz, clamp_u8(232.0f * shade), clamp_u8(222.0f * shade), clamp_u8(202.0f * shade), false);
+        return;
+    }
+
+    // Standard Istanbul apartment / commercial / historic building
+    uint8_t fr = 236, fg = 226, fb = 204;
+    if (kind == 3) {
+        fr = 186; fg = 194; fb = 204;
+    } else if (kind == 4) {
+        fr = 206; fg = 184; fb = 154;
+    } else {
+        switch (color_idx % 4) {
+            case 0: fr = 238; fg = 228; fb = 206; break;
+            case 1: fr = 240; fg = 222; fb = 172; break;
+            case 2: fr = 226; fg = 176; fb = 154; break;
+            default: fr = 202; fg = 206; fb = 212; break;
+        }
+    }
+
+    float gf_top = base_y + fminf(3.4f, height * 0.30f);
+    // Skirt + dark ground-floor shopfront band
+    draw_wall_band_quad(x1, z1, x2, z2, y_bot, gf_top, nx, nz, clamp_u8(68.0f * shade), clamp_u8(74.0f * shade), clamp_u8(84.0f * shade), false);
+
+    // Partition upper wall into alternating plaster & window bands (zero Z-fighting)
+    float cur = gf_top;
+    int fl = 0;
+    while (cur < y_top - 0.1f && fl < 10) {
+        float win_lo = fminf(y_top, cur + 1.0f);
+        float win_hi = fminf(y_top, win_lo + 1.15f);
+        float slab_hi = fminf(y_top, cur + 3.15f);
+        if (win_lo > cur + 0.05f) {
+            draw_wall_band_quad(x1, z1, x2, z2, cur, win_lo, nx, nz, clamp_u8((float)fr * shade), clamp_u8((float)fg * shade), clamp_u8((float)fb * shade), false);
+        }
+        if (win_hi > win_lo + 0.05f) {
+            int lit_mod = (g_night_factor > 0.35f) ? 2 : 5;
+            bool warm_lit = ((seed + fl * 5) % lit_mod) == 0;
+            if (warm_lit) {
+                draw_wall_band_quad(x1, z1, x2, z2, win_lo, win_hi, nx, nz, 236, 198, 118, true);
+            } else {
+                draw_wall_band_quad(x1, z1, x2, z2, win_lo, win_hi, nx, nz, clamp_u8(48.0f * shade), clamp_u8(60.0f * shade), clamp_u8(76.0f * shade), false);
+            }
+        }
+        if (slab_hi > win_hi + 0.05f) {
+            draw_wall_band_quad(x1, z1, x2, z2, win_hi, slab_hi, nx, nz, clamp_u8((float)fr * shade), clamp_u8((float)fg * shade), clamp_u8((float)fb * shade), false);
+        }
+        cur = slab_hi;
+        fl++;
+    }
+    if (cur < y_top - 0.05f) {
+        draw_wall_band_quad(x1, z1, x2, z2, cur, y_top, nx, nz, clamp_u8((float)fr * shade), clamp_u8((float)fg * shade), clamp_u8((float)fb * shade), false);
+    }
+}
+
+void rl_draw_side_road_seg(
+    float x1, float y1, float z1,
+    float x2, float y2, float z2,
+    float half_width, int32_t road_class, bool is_bridge, bool is_wet
+) {
+    float dx = x2 - x1;
+    float dz = z2 - z1;
+    float len = sqrtf(dx * dx + dz * dz);
+    if (len < 0.1f) return;
+    float rx = -dz / len;
+    float rz = dx / len;
+
+    float mx = 0.5f * (x1 + x2);
+    float my = 0.5f * (y1 + y2);
+    float mz = 0.5f * (z1 + z2);
+    uint8_t ar, ag, ab;
+    uint8_t base_a = is_wet ? 38 : (road_class <= 1 ? 58 : 66);
+    apply_atmo_color(mx, my, mz, base_a, base_a + 3, base_a + 8, &ar, &ag, &ab);
+
+    float ay = 0.05f;
+    draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, -half_width, half_width, ay, ay, ar, ag, ab);
+
+    if (road_class <= 1) {
+        uint8_t lr, lg, lb;
+        apply_atmo_color(mx, my, mz, 212, 186, 62, &lr, &lg, &lb);
+        draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, -0.10f, 0.10f, ay + 0.02f, ay + 0.02f, lr, lg, lb);
+    }
+
+    if (is_bridge) {
+        uint8_t cr, cg, cb;
+        apply_atmo_color(mx, my, mz, 168, 170, 176, &cr, &cg, &cb);
+        // Sleek concrete bridge parapet & deck fascia
+        draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, -half_width - 0.30f, -half_width, 0.48f, 0.48f, cr, cg, cb);
+        draw_road_strip_xz(x1, y1, z1, x2, y2, z2, rx, rz, half_width, half_width + 0.30f, 0.48f, 0.48f, cr, cg, cb);
+        draw_wall_band_quad(
+            x1 - rx * (half_width + 0.30f), z1 - rz * (half_width + 0.30f),
+            x2 - rx * (half_width + 0.30f), z2 - rz * (half_width + 0.30f),
+            my - 1.3f, my + 0.48f, -rx, -rz, 142, 144, 150, false
+        );
+        draw_wall_band_quad(
+            x2 + rx * (half_width + 0.30f), z2 + rz * (half_width + 0.30f),
+            x1 + rx * (half_width + 0.30f), z1 + rz * (half_width + 0.30f),
+            my - 1.3f, my + 0.48f, rx, rz, 142, 144, 150, false
+        );
+    }
+}
+
+void rl_draw_bridge_ribbon_seg(
+    float x1, float y1, float z1, float rx1, float rz1,
+    float x2, float y2, float z2, float rx2, float rz2,
+    float half_width, bool draw_dash, bool is_wet, bool draw_pier
+) {
+    uint8_t ar = is_wet ? 36 : 56;
+    uint8_t ag = is_wet ? 39 : 59;
+    uint8_t ab = is_wet ? 45 : 65;
+
+    uint8_t yr = 216, yg = 172, yb = 34;
+    uint8_t wr = draw_dash ? 222 : ar;
+    uint8_t wg = draw_dash ? 225 : ag;
+    uint8_t wb = draw_dash ? 228 : ab;
+
+    float lane_mid = half_width * 0.5f;
+    float d_lo = lane_mid - 0.11f;
+    float d_hi = lane_mid + 0.11f;
+    float ay = 0.02f;
+    float sw_outer = half_width + 2.4f;
+
+    // Sidewalks & concrete bridge parapets (no terrain embankment!)
+    uint8_t sr = is_wet ? 114 : 148;
+    uint8_t sg = is_wet ? 117 : 150;
+    uint8_t sb = is_wet ? 122 : 153;
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -sw_outer - 0.45f, -sw_outer, 1.05f, 1.05f, 178, 180, 184);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -sw_outer, -half_width - 0.30f, 0.16f, 0.16f, sr, sg, sb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -half_width - 0.30f, -half_width, 0.16f, ay, 118, 120, 126);
+
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -half_width, -d_hi, ay, ay, ar, ag, ab);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -d_hi, -d_lo, ay, ay, wr, wg, wb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -d_lo, -0.22f, ay, ay, ar, ag, ab);
+
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -0.22f, -0.07f, ay, ay, yr, yg, yb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, -0.07f,  0.07f, ay, ay, ar, ag, ab);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2,  0.07f,  0.22f, ay, ay, yr, yg, yb);
+
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2,  0.22f,  d_lo, ay, ay, ar, ag, ab);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2,  d_lo,  d_hi, ay, ay, wr, wg, wb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2,  d_hi,  half_width, ay, ay, ar, ag, ab);
+
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, half_width, half_width + 0.30f, ay, 0.16f, 118, 120, 126);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, half_width + 0.30f, sw_outer, 0.16f, 0.16f, sr, sg, sb);
+    draw_ribbon_strip(x1, y1, z1, rx1, rz1, x2, y2, z2, rx2, rz2, sw_outer, sw_outer + 0.45f, 1.05f, 1.05f, 178, 180, 184);
+
+    // Bridge concrete deck sides
+    float my = 0.5f * (y1 + y2);
+    float edge_off = sw_outer + 0.45f;
+    draw_wall_band_quad(
+        x1 - rx1 * edge_off, z1 - rz1 * edge_off,
+        x2 - rx2 * edge_off, z2 - rz2 * edge_off,
+        my - 2.2f, my + 1.05f, -rx1, -rz1, 152, 154, 160, false
+    );
+    draw_wall_band_quad(
+        x2 + rx2 * edge_off, z2 + rz2 * edge_off,
+        x1 + rx1 * edge_off, z1 + rz1 * edge_off,
+        my - 2.2f, my + 1.05f, rx1, rz1, 152, 154, 160, false
+    );
+
+    if (draw_pier && y1 > 4.0f) {
+        float pier_h = y1 - 0.5f;
+        draw_shaded_box_raw(x1 - rx1 * 4.5f, pier_h * 0.5f, z1 - rz1 * 4.5f, 2.2f, pier_h, 2.2f, 145, 148, 154);
+        draw_shaded_box_raw(x1 + rx1 * 4.5f, pier_h * 0.5f, z1 + rz1 * 4.5f, 2.2f, pier_h, 2.2f, 145, 148, 154);
+    }
+}
+
+void rl_draw_wall_seg(float x1, float y1, float z1, float x2, float y2, float z2, float height) {
+    float dx = x2 - x1;
+    float dz = z2 - z1;
+    float len = sqrtf(dx * dx + dz * dz);
+    if (len < 0.2f) return;
+    float mx = 0.5f * (x1 + x2);
+    float my = 0.5f * (y1 + y2);
+    float mz = 0.5f * (z1 + z2);
+    float yaw_deg = atan2f(dx, dz) * 180.0f / 3.14159265f;
+    rlPushMatrix();
+    rlTranslatef(mx, my - 1.5f, mz);
+    rlRotatef(yaw_deg, 0.0f, 1.0f, 0.0f);
+    draw_shaded_box_raw(0.0f, height * 0.5f, 0.0f, 3.6f, height, len + 0.4f, 188, 174, 148);
+    draw_shaded_box_raw(0.0f, height * 0.35f, 0.0f, 3.74f, 0.75f, len + 0.4f, 152, 84, 64);
+    draw_shaded_box_raw(0.0f, height * 0.68f, 0.0f, 3.74f, 0.75f, len + 0.4f, 152, 84, 64);
+    rlPopMatrix();
 }

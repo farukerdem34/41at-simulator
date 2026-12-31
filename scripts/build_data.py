@@ -409,6 +409,19 @@ def fetch_weather() -> Tuple[float, float, float, float, int, str]:
 
 
 def main() -> None:
+    real_osm = DATA_DIR / "raw" / "istanbul_41at.geojsonseq"
+    real_dem = DATA_DIR / "raw" / "istanbul_41at_cop30.asc"
+    if real_osm.exists() and real_dem.exists():
+        import build_real_world  # type: ignore
+
+        build_real_world.main()
+        weather = fetch_weather()
+        with open(DATA_DIR / "weather.dat", "w", encoding="utf-8") as f:
+            f.write("# temp_c|precip_mm|rain_mm|wind_kmh|weather_code|label\n")
+            temp_c, precip_mm, rain_mm, wind_kmh, wcode, label = weather
+            f.write(f"{temp_c:.2f}|{precip_mm:.2f}|{rain_mm:.2f}|{wind_kmh:.2f}|{wcode}|{label}\n")
+        return
+
     with open(DATA_DIR / "41at_route.geojson", "r", encoding="utf-8") as f:
         route_geojson = json.load(f)
     with open(DATA_DIR / "41at_buildings.geojson", "r", encoding="utf-8") as f:

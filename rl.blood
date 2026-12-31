@@ -28,6 +28,7 @@ pub extern service Rl {
     fn init_window(width: i32, height: i32, title: [u8]) = "rl_init_window"
     fn close_window() = "rl_close_window"
     fn window_should_close() -> bool = "rl_window_should_close"
+    fn is_window_ready() -> bool = "rl_is_window_ready"
     fn set_target_fps(fps: i32) = "rl_set_target_fps"
     fn get_frame_time() -> f32 = "rl_get_frame_time"
     fn get_time() -> f64 = "rl_get_time"
@@ -94,4 +95,13 @@ pub extern service Rl {
     fn draw_rect_lines(x: i32, y: i32, w: i32, h: i32, r: u8, g: u8, b: u8, a: u8) = "rl_draw_rect_lines"
     fn draw_line2d(x1: i32, y1: i32, x2: i32, y2: i32, r: u8, g: u8, b: u8, a: u8) = "rl_draw_line2d"
     fn draw_text(text: [u8], x: i32, y: i32, font_size: i32, r: u8, g: u8, b: u8, a: u8) = "rl_draw_text"
+
+    fn take_screenshot(path: [u8]) = "rl_take_screenshot"
+    fn draw_terrain_quad(x0: f32, z0: f32, x1: f32, z1: f32, y00: f32, y10: f32, y11: f32, y01: f32, land_type: i32, is_wet: bool) = "rl_draw_terrain_quad"
+    fn draw_tri3d(x1: f32, y1: f32, z1: f32, x2: f32, y2: f32, z2: f32, x3: f32, y3: f32, z3: f32, r: u8, g: u8, b: u8, a: u8) = "rl_draw_tri3d"
+    fn draw_water_tri(x1: f32, z1: f32, x2: f32, z2: f32, x3: f32, z3: f32, water_y: f32, sim_time: f64) = "rl_draw_water_tri"
+    fn draw_building_wall(x1: f32, z1: f32, x2: f32, z2: f32, base_y: f32, height: f32, kind: i32, color_idx: i32, seed: i32) = "rl_draw_building_wall"
+    fn draw_side_road_seg(x1: f32, y1: f32, z1: f32, x2: f32, y2: f32, z2: f32, half_width: f32, road_class: i32, is_bridge: bool, is_wet: bool) = "rl_draw_side_road_seg"
+    fn draw_bridge_ribbon_seg(x1: f32, y1: f32, z1: f32, rx1: f32, rz1: f32, x2: f32, y2: f32, z2: f32, rx2: f32, rz2: f32, half_width: f32, draw_dash: bool, is_wet: bool, draw_pier: bool) = "rl_draw_bridge_ribbon_seg"
+    fn draw_wall_seg(x1: f32, y1: f32, z1: f32, x2: f32, y2: f32, z2: f32, height: f32) = "rl_draw_wall_seg"
 }

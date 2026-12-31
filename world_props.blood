@@ -37,6 +37,9 @@ pub fn generate_street_lamps(route: [RoutePoint]) -> Vec<StreetLamp> {
     for i in 0..(route.len() - 1) {
         let p0 = route[i]
         let p1 = route[i + 1]
+        if p0.is_bridge || p1.is_bridge {
+            continue
+        }
         if p0.cum_dist < next_dist {
             continue
         }
@@ -79,6 +82,9 @@ pub fn generate_trees(route: [RoutePoint], stops: [Stop]) -> Vec<TreeProp> {
     for i in 0..(route.len() - 1) {
         let p0 = route[i]
         let p1 = route[i + 1]
+        if p0.is_bridge || p1.is_bridge {
+            continue
+        }
         if p0.cum_dist < next_dist {
             continue
         }
@@ -134,6 +140,9 @@ pub fn generate_traffic_lights(route: [RoutePoint], stops: [Stop]) -> Vec<Traffi
     for i in 0..(route.len() - 1) {
         let p0 = route[i]
         let p1 = route[i + 1]
+        if p0.is_bridge || p1.is_bridge {
+            continue
+        }
         if p0.cum_dist < next_dist {
             continue
         }

@@ -1,6 +1,22 @@
 namespace at_sim
 
-pub fn parse_route_text(content: str) -> Vec<RoutePoint> fails { std.Malformed } {
+pub struct PolyBuildingData {
+    pub buildings: Vec<PolyBuilding>
+    pub vx: Vec<f64>
+    pub vz: Vec<f64>
+    pub tri_a: Vec<u64>
+    pub tri_b: Vec<u64>
+    pub tri_c: Vec<u64>
+}
+
+pub struct OsmPropSet {
+    pub tlights: Vec<TrafficLight>
+    pub crosswalks: Vec<CrosswalkProp>
+    pub trees: Vec<TreeProp>
+    pub walls: Vec<HistoricWallSeg>
+}
+
+pub fn parse_route_text(content: str) -> Vec<RoutePoint> fails { std.Malformed, std.Overflow } {
     let pts: Vec<RoutePoint> = []
     let cum: f64 = 0.0
     let lines = content.lines()
@@ -16,13 +32,14 @@ pub fn parse_route_text(content: str) -> Vec<RoutePoint> fails { std.Malformed }
         let x = std.num.parse_f64(parts[0])?
         let y = std.num.parse_f64(parts[1])?
         let z = std.num.parse_f64(parts[2])?
+        let is_bridge = if parts.len() >= 4 { std.num.parse_i64(parts[3])? != 0 } else { false }
         if pts.len() > 0 {
             let prev = pts[pts.len() - 1]
             let dx = x - prev.x
             let dz = z - prev.z
             cum += std.f64.sqrt(dx * dx + dz * dz)
         }
-        pts.push(RoutePoint { x: x, y: y, z: z, cum_dist: cum, rx: 1.0, rz: 0.0 })
+        pts.push(RoutePoint { x: x, y: y, z: z, cum_dist: cum, rx: 1.0, rz: 0.0, is_bridge: is_bridge })
     }
 
     // Compute smooth averaged right-hand miter normals at every vertex so road ribbons join seamlessly
@@ -154,6 +171,286 @@ pub fn parse_weather_text(content: str) -> Weather fails { std.Malformed, std.Ov
     }
 }
 
+pub fn parse_terrain_text(content: str) -> Vec<TerrainCell> fails { std.Malformed, std.Overflow } {
+    let cells: Vec<TerrainCell> = []
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split(" ")
+        if parts.len() < 9 {
+            continue
+        }
+        cells.push(TerrainCell {
+            x0: std.num.parse_f64(parts[0])?,
+            z0: std.num.parse_f64(parts[1])?,
+            x1: std.num.parse_f64(parts[2])?,
+            z1: std.num.parse_f64(parts[3])?,
+            y00: std.num.parse_f64(parts[4])?,
+            y10: std.num.parse_f64(parts[5])?,
+            y11: std.num.parse_f64(parts[6])?,
+            y01: std.num.parse_f64(parts[7])?,
+            land_type: std.num.parse_i32(parts[8])?,
+        })
+    }
+    cells
+}
+
+pub fn parse_poly_buildings_text(content: str) -> PolyBuildingData fails { std.Malformed, std.Overflow } {
+    let buildings: Vec<PolyBuilding> = []
+    let vx: Vec<f64> = []
+    let vz: Vec<f64> = []
+    let tri_a: Vec<u64> = []
+    let tri_b: Vec<u64> = []
+    let tri_c: Vec<u64> = []
+
+    let has_pending = false
+    let p_cx: f64 = 0.0
+    let p_by: f64 = 0.0
+    let p_cz: f64 = 0.0
+    let p_rad: f64 = 0.0
+    let p_h: f64 = 0.0
+    let p_kind: i32 = 0
+    let p_cidx: i32 = 0
+    let p_vstart: u64 = 0
+    let _p_vcount: u64 = 0
+    let p_tstart: u64 = 0
+    let _p_tcount: u64 = 0
+
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split(" ")
+        if parts.len() < 2 {
+            continue
+        }
+        let tag = parts[0]
+        if tag == "B" && parts.len() >= 10 {
+            p_cx = std.num.parse_f64(parts[1])?
+            p_by = std.num.parse_f64(parts[2])?
+            p_cz = std.num.parse_f64(parts[3])?
+            p_rad = std.num.parse_f64(parts[4])?
+            p_h = std.num.parse_f64(parts[5])?
+            p_kind = std.num.parse_i32(parts[6])?
+            p_cidx = std.num.parse_i32(parts[7])?
+            _p_vcount = std.num.parse_u64(parts[8])?
+            _p_tcount = std.num.parse_u64(parts[9])?
+            p_vstart = vx.len()
+            p_tstart = tri_a.len()
+            has_pending = true
+        } else if tag == "V" && has_pending {
+            let k: u64 = 1
+            while k + 1 < parts.len() {
+                vx.push(std.num.parse_f64(parts[k])?)
+                vz.push(std.num.parse_f64(parts[k + 1])?)
+                k += 2
+            }
+        } else if tag == "T" && has_pending {
+            let k: u64 = 1
+            while k + 2 < parts.len() {
+                let a = std.num.parse_u64(parts[k])?
+                let b = std.num.parse_u64(parts[k + 1])?
+                let c = std.num.parse_u64(parts[k + 2])?
+                tri_a.push(p_vstart + a)
+                tri_b.push(p_vstart + b)
+                tri_c.push(p_vstart + c)
+                k += 3
+            }
+            let actual_vc = vx.len() - p_vstart
+            let actual_tc = tri_a.len() - p_tstart
+            if actual_vc >= 3 && actual_tc >= 1 {
+                buildings.push(PolyBuilding {
+                    cx: p_cx,
+                    base_y: p_by,
+                    cz: p_cz,
+                    radius: p_rad,
+                    height: p_h,
+                    kind: p_kind,
+                    color_idx: p_cidx,
+                    v_start: p_vstart,
+                    v_count: actual_vc,
+                    t_start: p_tstart,
+                    t_count: actual_tc,
+                })
+            }
+            has_pending = false
+        }
+    }
+
+    PolyBuildingData {
+        buildings: buildings,
+        vx: vx,
+        vz: vz,
+        tri_a: tri_a,
+        tri_b: tri_b,
+        tri_c: tri_c,
+    }
+}
+
+pub fn parse_roads_text(content: str) -> Vec<RoadSeg> fails { std.Malformed, std.Overflow } {
+    let roads: Vec<RoadSeg> = []
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split(" ")
+        if parts.len() < 9 {
+            continue
+        }
+        roads.push(RoadSeg {
+            x1: std.num.parse_f64(parts[0])?,
+            y1: std.num.parse_f64(parts[1])?,
+            z1: std.num.parse_f64(parts[2])?,
+            x2: std.num.parse_f64(parts[3])?,
+            y2: std.num.parse_f64(parts[4])?,
+            z2: std.num.parse_f64(parts[5])?,
+            half_width: std.num.parse_f64(parts[6])?,
+            road_class: std.num.parse_i32(parts[7])?,
+            is_bridge: std.num.parse_i64(parts[8])? != 0,
+        })
+    }
+    roads
+}
+
+pub fn parse_water_text(content: str) -> Vec<WaterTri> fails { std.Malformed } {
+    let tris: Vec<WaterTri> = []
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split(" ")
+        if parts.len() < 7 {
+            continue
+        }
+        tris.push(WaterTri {
+            x1: std.num.parse_f64(parts[0])?,
+            z1: std.num.parse_f64(parts[1])?,
+            x2: std.num.parse_f64(parts[2])?,
+            z2: std.num.parse_f64(parts[3])?,
+            x3: std.num.parse_f64(parts[4])?,
+            z3: std.num.parse_f64(parts[5])?,
+            water_y: std.num.parse_f64(parts[6])?,
+        })
+    }
+    tris
+}
+
+pub fn parse_parks_text(content: str) -> Vec<ParkTri> fails { std.Malformed, std.Overflow } {
+    let tris: Vec<ParkTri> = []
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split(" ")
+        if parts.len() < 10 {
+            continue
+        }
+        tris.push(ParkTri {
+            x1: std.num.parse_f64(parts[0])?,
+            y1: std.num.parse_f64(parts[1])?,
+            z1: std.num.parse_f64(parts[2])?,
+            x2: std.num.parse_f64(parts[3])?,
+            y2: std.num.parse_f64(parts[4])?,
+            z2: std.num.parse_f64(parts[5])?,
+            x3: std.num.parse_f64(parts[6])?,
+            y3: std.num.parse_f64(parts[7])?,
+            z3: std.num.parse_f64(parts[8])?,
+            kind: std.num.parse_i32(parts[9])?,
+        })
+    }
+    tris
+}
+
+pub fn parse_osm_props_text(content: str, route: [RoutePoint]) -> OsmPropSet fails { std.Malformed, std.Overflow } {
+    let tlights: Vec<TrafficLight> = []
+    let crosswalks: Vec<CrosswalkProp> = []
+    let trees: Vec<TreeProp> = []
+    let walls: Vec<HistoricWallSeg> = []
+
+    let lines = content.lines()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let parts = line.split(" ")
+        if parts.len() < 5 {
+            continue
+        }
+        let tag = parts[0]
+        if tag == "TL" && parts.len() >= 7 {
+            let rdist = std.num.parse_f64(parts[5])?
+            let ph = std.num.parse_f64(parts[6])?
+            if route.len() >= 2 {
+                let pose = sample_route_at_dist(route, rdist, 0)
+                let rx = -pose.fz
+                let rz = pose.fx
+                let yaw_deg = std.f64.atan2(pose.fx, pose.fz) * 180.0 / std.f64.PI
+                tlights.push(TrafficLight {
+                    x: pose.x + rx * 7.8,
+                    y: pose.y,
+                    z: pose.z + rz * 7.8,
+                    yaw_deg: yaw_deg,
+                    route_dist: rdist,
+                    phase_offset: ph,
+                })
+            } else {
+                tlights.push(TrafficLight {
+                    x: std.num.parse_f64(parts[1])?,
+                    y: std.num.parse_f64(parts[2])?,
+                    z: std.num.parse_f64(parts[3])?,
+                    yaw_deg: std.num.parse_f64(parts[4])?,
+                    route_dist: rdist,
+                    phase_offset: ph,
+                })
+            }
+        } else if tag == "CW" && parts.len() >= 5 {
+            crosswalks.push(CrosswalkProp {
+                x: std.num.parse_f64(parts[1])?,
+                y: std.num.parse_f64(parts[2])?,
+                z: std.num.parse_f64(parts[3])?,
+                yaw_deg: std.num.parse_f64(parts[4])?,
+            })
+        } else if tag == "TR" && parts.len() >= 6 {
+            trees.push(TreeProp {
+                x: std.num.parse_f64(parts[1])?,
+                y: std.num.parse_f64(parts[2])?,
+                z: std.num.parse_f64(parts[3])?,
+                height: std.num.parse_f64(parts[4])?,
+                variant: std.num.parse_i32(parts[5])?,
+            })
+        } else if tag == "WL" && parts.len() >= 8 {
+            walls.push(HistoricWallSeg {
+                x1: std.num.parse_f64(parts[1])?,
+                y1: std.num.parse_f64(parts[2])?,
+                z1: std.num.parse_f64(parts[3])?,
+                x2: std.num.parse_f64(parts[4])?,
+                y2: std.num.parse_f64(parts[5])?,
+                z2: std.num.parse_f64(parts[6])?,
+                height: std.num.parse_f64(parts[7])?,
+            })
+        }
+    }
+
+    OsmPropSet {
+        tlights: tlights,
+        crosswalks: crosswalks,
+        trees: trees,
+        walls: walls,
+    }
+}
+
 pub fn load_world_data() -> WorldData needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow } {
     let route_txt = std.sys.Fs.read_text("data/route3d.dat")?
     let stops_txt = std.sys.Fs.read_text("data/stops3d.dat")?
@@ -165,6 +462,42 @@ pub fn load_world_data() -> WorldData needs { std.sys.Fs } fails { std.sys.IoErr
     let buildings = parse_buildings_text(buildings_txt)?
     let weather = parse_weather_text(weather_txt)?
 
+    let terrain: Vec<TerrainCell> = if std.sys.Fs.exists("data/terrain_grid.dat")? {
+        parse_terrain_text(std.sys.Fs.read_text("data/terrain_grid.dat")?)?
+    } else {
+        []
+    }
+
+    let poly_data: PolyBuildingData = if std.sys.Fs.exists("data/buildings_poly.dat")? {
+        parse_poly_buildings_text(std.sys.Fs.read_text("data/buildings_poly.dat")?)?
+    } else {
+        PolyBuildingData { buildings: [], vx: [], vz: [], tri_a: [], tri_b: [], tri_c: [] }
+    }
+
+    let side_roads: Vec<RoadSeg> = if std.sys.Fs.exists("data/roads3d.dat")? {
+        parse_roads_text(std.sys.Fs.read_text("data/roads3d.dat")?)?
+    } else {
+        []
+    }
+
+    let water_tris: Vec<WaterTri> = if std.sys.Fs.exists("data/water_poly.dat")? {
+        parse_water_text(std.sys.Fs.read_text("data/water_poly.dat")?)?
+    } else {
+        []
+    }
+
+    let park_tris: Vec<ParkTri> = if std.sys.Fs.exists("data/parks_poly.dat")? {
+        parse_parks_text(std.sys.Fs.read_text("data/parks_poly.dat")?)?
+    } else {
+        []
+    }
+
+    let props: OsmPropSet = if std.sys.Fs.exists("data/osm_props.dat")? {
+        parse_osm_props_text(std.sys.Fs.read_text("data/osm_props.dat")?, route)?
+    } else {
+        OsmPropSet { tlights: [], crosswalks: [], trees: [], walls: [] }
+    }
+
     let total_len: f64 = if route.len() > 0 { route[route.len() - 1].cum_dist } else { 0.0 }
     WorldData {
         route: route,
@@ -172,5 +505,19 @@ pub fn load_world_data() -> WorldData needs { std.sys.Fs } fails { std.sys.IoErr
         buildings: buildings,
         weather: weather,
         total_length: total_len,
+        terrain: terrain,
+        poly_buildings: poly_data.buildings,
+        bld_vx: poly_data.vx,
+        bld_vz: poly_data.vz,
+        bld_tri_a: poly_data.tri_a,
+        bld_tri_b: poly_data.tri_b,
+        bld_tri_c: poly_data.tri_c,
+        side_roads: side_roads,
+        water_tris: water_tris,
+        park_tris: park_tris,
+        osm_tlights: props.tlights,
+        osm_crosswalks: props.crosswalks,
+        osm_trees: props.trees,
+        osm_walls: props.walls,
     }
 }

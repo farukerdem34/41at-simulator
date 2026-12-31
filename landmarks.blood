@@ -145,7 +145,7 @@ pub fn generate_landmarks(route: [RoutePoint], stops: [Stop]) -> LandmarkSet {
             min_idx = i
         }
     }
-    if min_y < 16.0 {
+    if min_y < 28.0 {
         let p = route[min_idx]
         let yaw_deg = std.f64.atan2(-p.rz, p.rx) * 180.0 / std.f64.PI
         waters.push(WaterZone {
@@ -188,6 +188,20 @@ pub fn generate_landmarks(route: [RoutePoint], stops: [Stop]) -> LandmarkSet {
         waters: waters,
         gantries: gantries,
         flags: flags,
+        walls: walls,
+    }
+}
+
+pub fn generate_real_landmarks(world: WorldData) -> LandmarkSet {
+    let base = generate_landmarks(world.route, world.stops)
+    let skyscrapers = if world.poly_buildings.len() > 0 { [] } else { base.skyscrapers }
+    let waters = if world.water_tris.len() > 0 { [] } else { base.waters }
+    let walls = if world.osm_walls.len() > 0 { [] } else { base.walls }
+    LandmarkSet {
+        skyscrapers: skyscrapers,
+        waters: waters,
+        gantries: base.gantries,
+        flags: base.flags,
         walls: walls,
     }
 }

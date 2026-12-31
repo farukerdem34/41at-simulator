@@ -320,11 +320,96 @@ pub fn render_world_scene(
         atmo.night_factor.to_f32(),
     )
 
-    // Distant valley base plane safely below Istanbul's lowest route altitude (0m) so downhill roads never clip
+    // Distant valley base plane safely below Istanbul's lowest route altitude
     let g_r = ((if is_wet { 54.0 } else { 72.0 }) * atmo.sun_factor).to_u8()
     let g_g = ((if is_wet { 74.0 } else { 102.0 }) * atmo.sun_factor).to_u8()
     let g_b = ((if is_wet { 50.0 } else { 62.0 }) * atmo.sun_factor).to_u8()
-    Rl.draw_plane(bus.x.to_f32(), -18.0, bus.z.to_f32(), 1400.0, 1400.0, g_r, g_g, g_b, 255)
+    let base_y: f32 = if world.terrain.len() > 0 { -35.0 } else { -18.0 }
+    Rl.draw_plane(bus.x.to_f32(), base_y, bus.z.to_f32(), 1600.0, 1600.0, g_r, g_g, g_b, 255)
+
+    // Real 25m Copernicus 30m DEM terrain mesh within 540m
+    let cull_terr2: f64 = 540.0 * 540.0
+    for i in 0..world.terrain.len() {
+        let tc = world.terrain[i]
+        let cx = 0.5 * (tc.x0 + tc.x1)
+        let cz = 0.5 * (tc.z0 + tc.z1)
+        let dx = cx - bus.x
+        let dz = cz - bus.z
+        if dx * dx + dz * dz <= cull_terr2 {
+            Rl.draw_terrain_quad(
+                tc.x0.to_f32(),
+                tc.z0.to_f32(),
+                tc.x1.to_f32(),
+                tc.z1.to_f32(),
+                tc.y00.to_f32(),
+                tc.y10.to_f32(),
+                tc.y11.to_f32(),
+                tc.y01.to_f32(),
+                tc.land_type,
+                is_wet,
+            )
+        }
+    }
+
+    // Real OSM parks, forests & cemeteries within 440m
+    let cull_park2: f64 = 440.0 * 440.0
+    for i in 0..world.park_tris.len() {
+        let pt = world.park_tris[i]
+        let cx = (pt.x1 + pt.x2 + pt.x3) / 3.0
+        let cz = (pt.z1 + pt.z2 + pt.z3) / 3.0
+        let dx = cx - bus.x
+        let dz = cz - bus.z
+        if dx * dx + dz * dz <= cull_park2 {
+            let pr: u8 = if pt.kind == 1 { 46 } else if pt.kind == 2 { 74 } else { 66 }
+            let pg: u8 = if pt.kind == 1 { 88 } else if pt.kind == 2 { 104 } else { 120 }
+            let pb: u8 = if pt.kind == 1 { 44 } else if pt.kind == 2 { 66 } else { 58 }
+            Rl.draw_tri3d(
+                pt.x1.to_f32(), pt.y1.to_f32(), pt.z1.to_f32(),
+                pt.x2.to_f32(), pt.y2.to_f32(), pt.z2.to_f32(),
+                pt.x3.to_f32(), pt.y3.to_f32(), pt.z3.to_f32(),
+                pr, pg, pb, 255,
+            )
+        }
+    }
+
+    // Real OSM water polygons (Halic Golden Horn & streams) within 2000m (large triangles have distant centroids)
+    let cull_water2: f64 = 2000.0 * 2000.0
+    for i in 0..world.water_tris.len() {
+        let wt = world.water_tris[i]
+        let cx = (wt.x1 + wt.x2 + wt.x3) / 3.0
+        let cz = (wt.z1 + wt.z2 + wt.z3) / 3.0
+        let dx = cx - bus.x
+        let dz = cz - bus.z
+        if dx * dx + dz * dz <= cull_water2 {
+            Rl.draw_water_tri(
+                wt.x1.to_f32(), wt.z1.to_f32(),
+                wt.x2.to_f32(), wt.z2.to_f32(),
+                wt.x3.to_f32(), wt.z3.to_f32(),
+                (wt.water_y + 0.15).to_f32(),
+                sim_time,
+            )
+        }
+    }
+
+    // Real OSM side streets, avenues, highway ramps & bridges within 400m
+    let cull_sroad2: f64 = 400.0 * 400.0
+    for i in 0..world.side_roads.len() {
+        let sr = world.side_roads[i]
+        let mx = 0.5 * (sr.x1 + sr.x2)
+        let mz = 0.5 * (sr.z1 + sr.z2)
+        let dx = mx - bus.x
+        let dz = mz - bus.z
+        if dx * dx + dz * dz <= cull_sroad2 {
+            Rl.draw_side_road_seg(
+                sr.x1.to_f32(), sr.y1.to_f32(), sr.z1.to_f32(),
+                sr.x2.to_f32(), sr.y2.to_f32(), sr.z2.to_f32(),
+                sr.half_width.to_f32(),
+                sr.road_class,
+                sr.is_bridge,
+                is_wet,
+            )
+        }
+    }
 
     // Miter-joined, Z-fighting-free two-way Istanbul avenue within 460m of bus
     let cull_road2: f64 = 460.0 * 460.0
@@ -337,21 +422,20 @@ pub fn render_world_scene(
             if dx * dx + dz * dz <= cull_road2 {
                 let dash_bucket = (p1.cum_dist / 8.0).to_i64()
                 let draw_dash = (dash_bucket % 2) == 0
-                Rl.draw_road_ribbon_seg(
-                    p1.x.to_f32(),
-                    p1.y.to_f32(),
-                    p1.z.to_f32(),
-                    p1.rx.to_f32(),
-                    p1.rz.to_f32(),
-                    p2.x.to_f32(),
-                    p2.y.to_f32(),
-                    p2.z.to_f32(),
-                    p2.rx.to_f32(),
-                    p2.rz.to_f32(),
-                    7.2,
-                    draw_dash,
-                    is_wet,
-                )
+                if p1.is_bridge || p2.is_bridge {
+                    let draw_pier = (i % 5) == 0
+                    Rl.draw_bridge_ribbon_seg(
+                        p1.x.to_f32(), p1.y.to_f32(), p1.z.to_f32(), p1.rx.to_f32(), p1.rz.to_f32(),
+                        p2.x.to_f32(), p2.y.to_f32(), p2.z.to_f32(), p2.rx.to_f32(), p2.rz.to_f32(),
+                        7.2, draw_dash, is_wet, draw_pier,
+                    )
+                } else {
+                    Rl.draw_road_ribbon_seg(
+                        p1.x.to_f32(), p1.y.to_f32(), p1.z.to_f32(), p1.rx.to_f32(), p1.rz.to_f32(),
+                        p2.x.to_f32(), p2.y.to_f32(), p2.z.to_f32(), p2.rx.to_f32(), p2.rz.to_f32(),
+                        7.2, draw_dash, is_wet,
+                    )
+                }
             }
         }
     }
@@ -391,6 +475,7 @@ pub fn render_world_scene(
             Rl.draw_tree(tr.x.to_f32(), tr.y.to_f32(), tr.z.to_f32(), tr.height.to_f32(), tr.variant)
         }
     }
+    let has_real_cw = world.osm_crosswalks.len() > 0
     for i in 0..tlights.len() {
         let tl = tlights[i]
         let dx = tl.x - bus.x
@@ -398,7 +483,26 @@ pub fn render_world_scene(
         if dx * dx + dz * dz <= cull_prop2 {
             let phase = traffic_light_phase(tl, sim_time)
             Rl.draw_traffic_light(tl.x.to_f32(), tl.y.to_f32(), tl.z.to_f32(), tl.yaw_deg.to_f32(), phase)
-            Rl.draw_crosswalk(tl.x.to_f32(), tl.y.to_f32(), tl.z.to_f32(), tl.yaw_deg.to_f32())
+            if !has_real_cw {
+                Rl.draw_crosswalk(tl.x.to_f32(), tl.y.to_f32(), tl.z.to_f32(), tl.yaw_deg.to_f32())
+            }
+        }
+    }
+    for i in 0..world.osm_crosswalks.len() {
+        let cw = world.osm_crosswalks[i]
+        let dx = cw.x - bus.x
+        let dz = cw.z - bus.z
+        if dx * dx + dz * dz <= cull_prop2 {
+            Rl.draw_crosswalk(cw.x.to_f32(), cw.y.to_f32(), cw.z.to_f32(), cw.yaw_deg.to_f32())
+        }
+    }
+    let cull_wall2: f64 = 450.0 * 450.0
+    for i in 0..world.osm_walls.len() {
+        let wl = world.osm_walls[i]
+        let dx = 0.5 * (wl.x1 + wl.x2) - bus.x
+        let dz = 0.5 * (wl.z1 + wl.z2) - bus.z
+        if dx * dx + dz * dz <= cull_wall2 {
+            Rl.draw_wall_seg(wl.x1.to_f32(), wl.y1.to_f32(), wl.z1.to_f32(), wl.x2.to_f32(), wl.y2.to_f32(), wl.z2.to_f32(), wl.height.to_f32())
         }
     }
 
@@ -445,14 +549,71 @@ pub fn render_world_scene(
         }
     }
 
-    // Buildings within 380m
-    let cull_bld2: f64 = 380.0 * 380.0
-    for i in 0..world.buildings.len() {
-        let b = world.buildings[i]
-        let dx = b.x - bus.x
-        let dz = b.z - bus.z
-        if dx * dx + dz * dz <= cull_bld2 {
-            draw_building(b, i.to_i32())
+    // Real 1:1 OSM Polygon Buildings (skyscrapers visible up to 850m; standard buildings within 420m)
+    if world.poly_buildings.len() > 0 {
+        let cull_bld2: f64 = 420.0 * 420.0
+        let cull_sky2: f64 = 850.0 * 850.0
+        for i in 0..world.poly_buildings.len() {
+            let b = world.poly_buildings[i]
+            let dx = b.cx - bus.x
+            let dz = b.cz - bus.z
+            let d2 = dx * dx + dz * dz
+            let lim = if b.kind == 2 { cull_sky2 } else { cull_bld2 }
+            if d2 <= lim {
+                let by = b.base_y.to_f32()
+                let bh = b.height.to_f32()
+                let seed = i.to_i32()
+                for v in 0..b.v_count {
+                    let v0 = b.v_start + v
+                    let v1 = b.v_start + ((v + 1) % b.v_count)
+                    Rl.draw_building_wall(
+                        world.bld_vx[v0].to_f32(),
+                        world.bld_vz[v0].to_f32(),
+                        world.bld_vx[v1].to_f32(),
+                        world.bld_vz[v1].to_f32(),
+                        by,
+                        bh,
+                        b.kind,
+                        b.color_idx,
+                        seed,
+                    )
+                }
+                let ry = by + bh
+                let rr: u8 = if b.kind == 2 { 54 } else if b.kind == 1 { 216 } else if b.kind == 3 { 156 } else if (b.color_idx % 2) == 0 { 166 } else { 174 }
+                let rg: u8 = if b.kind == 2 { 68 } else if b.kind == 1 { 206 } else if b.kind == 3 { 160 } else if (b.color_idx % 2) == 0 { 76 } else { 172 }
+                let rb: u8 = if b.kind == 2 { 82 } else if b.kind == 1 { 186 } else if b.kind == 3 { 166 } else if (b.color_idx % 2) == 0 { 52 } else { 166 }
+                for t in 0..b.t_count {
+                    let ti = b.t_start + t
+                    let ia = world.bld_tri_a[ti]
+                    let ib = world.bld_tri_b[ti]
+                    let ic = world.bld_tri_c[ti]
+                    Rl.draw_tri3d(
+                        world.bld_vx[ia].to_f32(), ry, world.bld_vz[ia].to_f32(),
+                        world.bld_vx[ib].to_f32(), ry, world.bld_vz[ib].to_f32(),
+                        world.bld_vx[ic].to_f32(), ry, world.bld_vz[ic].to_f32(),
+                        rr, rg, rb, 255,
+                    )
+                }
+                if b.kind == 1 {
+                    let dome_r: f32 = std.f64.clamp(b.radius * 0.45, 3.5, 9.0).to_f32()
+                    Rl.draw_sphere(b.cx.to_f32(), ry + dome_r * 0.25, b.cz.to_f32(), dome_r, 94, 108, 122, 255)
+                    let mx = b.cx.to_f32() + dome_r * 0.95
+                    let mz = b.cz.to_f32() + dome_r * 0.95
+                    Rl.draw_cylinder(mx, by, mz, 0.75, 1.0, bh + 9.0, 10, 232, 224, 206, 255)
+                    Rl.draw_cylinder(mx, by + bh + 9.0, mz, 0.02, 0.85, 4.2, 10, 74, 86, 100, 255)
+                }
+            }
+        }
+    } else {
+        // Fallback legacy box buildings
+        let cull_bld2: f64 = 380.0 * 380.0
+        for i in 0..world.buildings.len() {
+            let b = world.buildings[i]
+            let dx = b.x - bus.x
+            let dz = b.z - bus.z
+            if dx * dx + dz * dz <= cull_bld2 {
+                draw_building(b, i.to_i32())
+            }
         }
     }
 
