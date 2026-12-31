@@ -727,8 +727,13 @@ pub fn render_hud(
     }
 
     // Hairline 2px boarding progress bar only while doors are open
-    if trip.boarding && trip.boarding_duration > 0.1 {
-        let pct = std.f64.clamp(1.0 - trip.boarding_timer / trip.boarding_duration, 0.0, 1.0)
+    if trip.boarding {
+        let total_ops = trip.stop_boarding_total + trip.stop_alighting_total
+        let pct: f64 = if total_ops > 0 {
+            std.f64.clamp((trip.stop_boarded + trip.stop_alighted).to_f64() / total_ops.to_f64(), 0.0, 1.0)
+        } else {
+            1.0
+        }
         let bar_w = (pct * 460.0).to_i32()
         Rl.draw_rect(18, 48, 460, 2, 32, 36, 42, 180)
         Rl.draw_rect(18, 48, bar_w, 2, 224, 174, 46, 235)

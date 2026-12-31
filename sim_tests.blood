@@ -145,28 +145,65 @@ test "parked car OBB SAT collision avoids side-lane false positives and resolves
     assert bus_front.speed < 1.0
 }
 
-test "stop boarding timer and trip progression" {
+test "stop bay alignment, manual door control, and trip progression" {
+    let route = parse_route_text("0.0 100.0 0.0\n0.0 100.0 400.0\n")?
     let stops: Vec<Stop> = [
-        Stop { x: 0.0, y: 100.0, z: 0.0, is_major: true, route_dist: 0.0, name: "Ayazağa" },
-        Stop { x: 0.0, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Yeşiltepe" },
+        Stop { x: -8.5, y: 100.0, z: 40.0, is_major: true, route_dist: 40.0, name: "Ayazağa" },
+        Stop { x: -8.5, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Yeşiltepe" },
     ]
-    let bus = make_bus_state(5.0, 100.0, 0.0, 0.0)
-    bus.speed = 0.2
-    let trip = new_trip_state(stops, bus)
-    let ev1 = update_trip_loop(mut trip, bus, stops, 0.1)
-    assert trip.boarding
-    assert ev1.play_door
 
-    let ev2 = update_trip_loop(mut trip, bus, stops, 2.0)
-    assert ev2.play_akbil
-    assert trip.boarding
+    // Bus in opposite lane (+2.4 instead of right lane -4.2) is not aligned
+    let wrong_lane_bus = make_bus_state(2.4, 100.0, 40.0, 0.0)
+    let align_bad = check_stop_alignment(wrong_lane_bus, stops[0], route)
+    assert !align_bad.in_bay
 
-    let ev3 = update_trip_loop(mut trip, bus, stops, 2.5)
-    assert ev3.completed_stop
-    assert ev3.play_door
+    // Bus facing wrong way is not aligned
+    let wrong_dir_bus = make_bus_state(-4.2, 100.0, 40.0, std.f64.PI)
+    let align_dir = check_stop_alignment(wrong_dir_bus, stops[0], route)
+    assert !align_dir.in_bay
+
+    // Bus in right-lane bay while moving cannot open doors
+    let moving_bus = make_bus_state(-4.2, 100.0, 40.0, 0.0)
+    moving_bus.speed = 3.0
+    let align_ok = check_stop_alignment(moving_bus, stops[0], route)
+    assert align_ok.in_bay
+    assert !align_ok.is_stopped
+
+    let trip = new_trip_state(stops, moving_bus)
+    let ev_moving = update_trip_loop(mut trip, moving_bus, route, stops, true, 0.1)
     assert !trip.boarding
+    assert !ev_moving.just_opened_doors
+
+    // Stop the bus in bay and press F to open doors
+    moving_bus.speed = 0.2
+    let ev_ready = update_trip_loop(mut trip, moving_bus, route, stops, false, 0.1)
+    assert trip.in_stop_bay
+    assert trip.can_open_doors
+    assert !ev_ready.just_opened_doors
+
+    let ev_open = update_trip_loop(mut trip, moving_bus, route, stops, true, 0.1)
+    assert trip.boarding
+    assert ev_open.play_door
+    assert ev_open.just_opened_doors
+
+    // Pressing F again closes doors manually and advances stop
+    let ev_close = update_trip_loop(mut trip, moving_bus, route, stops, true, 0.1)
+    assert !trip.boarding
+    assert ev_close.play_door
+    assert ev_close.just_closed_doors
+    assert ev_close.completed_stop
     assert trip.stops_completed == 1
     assert trip.next_stop_idx == 1
+    assert trip.notice_kind == 2
+
+    // Driving past stop 1 by >35m marks stop missed without score penalty
+    moving_bus.route_dist = 240.0
+    let ev_miss = update_trip_loop(mut trip, moving_bus, route, stops, false, 0.1)
+    assert ev_miss.missed_stop
+    assert trip.stops_missed == 1
+    assert trip.notice_kind == 1
+    assert trip.trip_finished
+    assert compute_trip_score(100.0, 5) == 150
 }
 
 test "turkish ascii transliteration and formatting" {
@@ -276,17 +313,18 @@ test "bidirectional traffic stops for red lights and detects collisions" {
 test "pedestrians walk on sidewalks and board bus when doors open at stop" {
     let route = parse_route_text("0.0 100.0 0.0\n0.0 100.0 300.0\n")?
     let stops: Vec<Stop> = [
-        Stop { x: 8.5, y: 100.0, z: 20.0, is_major: true, route_dist: 20.0, name: "Ayazağa" },
+        Stop { x: -8.5, y: 100.0, z: 20.0, is_major: true, route_dist: 20.0, name: "Ayazağa" },
     ]
-    let bus = make_bus_state(2.4, 100.0, 15.0, 0.0)
-    bus.route_dist = 15.0
-    let peds = init_pedestrians(route, stops, 300.0, 15.0)
+    let bus = make_bus_state(-4.2, 100.0, 20.0, 0.0)
+    bus.route_dist = 20.0
+    let peds = init_pedestrians(route, stops, 300.0, 20.0)
     assert peds.len() == 53
 
     // Walkers advance along sidewalk
     let w0_z = peds[0].z
     let trip = new_trip_state(stops, bus)
-    let _ev = update_trip_loop(mut trip, bus, stops, 0.1)
+    let ev = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
+    assert ev.just_opened_doors
     assert trip.boarding
 
     // Simulate boarding walk from stop to front door
