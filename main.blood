@@ -271,6 +271,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
                 warp_to_next_stop(mut bus, world.route, world.stops, trip)
                 clear_traffic_near_bus(mut traffic_cars, world.route, world.total_length, bus, parked_cars)
             }
+            let door_toggle = Rl.is_key_pressed(KEY_F)
             if Rl.is_key_pressed(KEY_F1) {
                 show_hud = !show_hud
             }
@@ -338,10 +339,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             }
             prev_blink_on = blink_on
 
-            let was_boarding = trip.boarding
-            let ev = update_trip_loop(mut trip, bus, world.stops, clamped_dt)
-            let just_opened = !was_boarding && trip.boarding
-            if just_opened && audio.air_brake >= 0 {
+            let ev = update_trip_loop(mut trip, bus, world.route, world.stops, door_toggle, clamped_dt)
+            if ev.just_opened_doors && audio.air_brake >= 0 {
                 Rl.play_sound(audio.air_brake)
             }
             let boarded_now = update_pedestrians(
@@ -349,8 +348,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
                 mut bus,
                 world.route,
                 world.stops,
-                trip,
-                just_opened,
+                mut trip,
+                ev,
                 world.total_length,
                 clamped_dt,
             )
@@ -360,7 +359,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
             if ev.play_door && audio.kapi >= 0 {
                 Rl.play_sound(audio.kapi)
             }
-            if (ev.play_akbil || boarded_now) && audio.akbil >= 0 {
+            if boarded_now && audio.akbil >= 0 {
                 bus.akbil_flash = 1.0
                 Rl.play_sound(audio.akbil)
             }

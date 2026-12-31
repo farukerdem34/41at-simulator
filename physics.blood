@@ -642,6 +642,41 @@ pub fn update_rain_drops(mut drops: Vec<RainDrop>, bus: BusState, wind_kmh: f64,
     }
 }
 
+@derive(Copy)
+pub struct StopAlignment {
+    pub in_bay: bool
+    pub is_stopped: bool
+    pub long_err: f64
+    pub lat_offset: f64
+    pub heading_dot: f64
+}
+
+/// Checks whether the bus is aligned inside the right-lane stop bay and stopped.
+pub fn check_stop_alignment(bus: BusState, stop: Stop, route: [RoutePoint]) -> StopAlignment {
+    let pose = sample_route_at_dist(route, stop.route_dist, bus.seg_idx)
+    let rx = -pose.fz
+    let rz = pose.fx
+    let dx = bus.x - pose.x
+    let dz = bus.z - pose.z
+    let long_err = dx * pose.fx + dz * pose.fz
+    let lat_offset = dx * rx + dz * rz
+    let heading_dot = std.f64.sin(bus.yaw) * pose.fx + std.f64.cos(bus.yaw) * pose.fz
+    let in_bay = std.f64.abs(long_err) <= 8.0 && lat_offset >= 1.8 && lat_offset <= 6.8 && heading_dot >= 0.85
+    let is_stopped = std.f64.abs(bus.speed) < 0.8
+    StopAlignment {
+        in_bay: in_bay,
+        is_stopped: is_stopped,
+        long_err: long_err,
+        lat_offset: lat_offset,
+        heading_dot: heading_dot,
+    }
+}
+
+/// Computes overall trip score from ride comfort and carried passengers.
+pub fn compute_trip_score(comfort_score: f64, total_boarded: i32) -> i32 {
+    std.f64.round(comfort_score).to_i32() + total_boarded * 10
+}
+
 pub fn new_trip_state(stops: [Stop], bus: BusState) -> TripState {
     let dist: f64 = if stops.len() > 0 {
         let s = stops[0]
@@ -652,28 +687,52 @@ pub fn new_trip_state(stops: [Stop], bus: BusState) -> TripState {
     TripState {
         next_stop_idx: 0,
         stops_completed: 0,
+        stops_missed: 0,
         boarding: false,
-        boarding_timer: 0.0,
-        boarding_duration: 4.0,
-        akbil_beeped: false,
+        in_stop_bay: false,
+        can_open_doors: false,
+        boarding_ready_to_close: false,
+        stop_boarding_total: 0,
+        stop_boarded: 0,
+        stop_alighting_total: 0,
+        stop_alighted: 0,
+        akbil_cooldown: 0.0,
+        alight_cooldown: 0.0,
+        total_boarded: 0,
+        total_alighted: 0,
+        total_fare_tl: 0,
         trip_finished: stops.len() == 0,
         dist_to_stop: dist,
+        notice_kind: 0,
+        notice_timer: 0.0,
     }
 }
 
 pub fn update_trip_loop(
     mut trip: TripState,
     bus: BusState,
+    route: [RoutePoint],
     stops: [Stop],
+    door_toggle_pressed: bool,
     dt: f64,
 ) -> StopEvents {
     let ev = StopEvents {
         play_door: false,
-        play_akbil: false,
+        just_opened_doors: false,
+        just_closed_doors: false,
         completed_stop: false,
+        missed_stop: false,
+    }
+    if trip.notice_timer > 0.0 {
+        trip.notice_timer = std.f64.max(0.0, trip.notice_timer - dt)
+        if trip.notice_timer <= 0.0 {
+            trip.notice_kind = 0
+        }
     }
     if trip.trip_finished || trip.next_stop_idx >= stops.len() {
         trip.trip_finished = true
+        trip.in_stop_bay = false
+        trip.can_open_doors = false
         trip.dist_to_stop = 0.0
         return ev
     }
@@ -681,37 +740,48 @@ pub fn update_trip_loop(
     let target = stops[trip.next_stop_idx]
     let dx = target.x - bus.x
     let dz = target.z - bus.z
-    let d = std.f64.sqrt(dx * dx + dz * dz)
-    trip.dist_to_stop = d
+    trip.dist_to_stop = std.f64.sqrt(dx * dx + dz * dz)
+
+    let align = check_stop_alignment(bus, target, route)
+    trip.in_stop_bay = align.in_bay
+    trip.can_open_doors = !trip.boarding && align.in_bay && align.is_stopped
 
     if !trip.boarding {
-        if d <= 20.0 && std.f64.abs(bus.speed) < 1.5 {
+        if door_toggle_pressed && trip.can_open_doors {
             trip.boarding = true
-            trip.boarding_timer = trip.boarding_duration
-            trip.akbil_beeped = false
+            trip.boarding_ready_to_close = false
+            trip.stop_boarding_total = 0
+            trip.stop_boarded = 0
+            trip.stop_alighting_total = 0
+            trip.stop_alighted = 0
+            trip.akbil_cooldown = 0.0
+            trip.alight_cooldown = 0.0
             ev.play_door = true
+            ev.just_opened_doors = true
+        } else if bus.route_dist > target.route_dist + 35.0 {
+            trip.stops_missed += 1
+            trip.next_stop_idx += 1
+            trip.notice_kind = 1
+            trip.notice_timer = 3.5
+            ev.missed_stop = true
+            if trip.next_stop_idx >= stops.len() {
+                trip.trip_finished = true
+            }
         }
-    } else {
-        if d > 26.0 {
-            trip.boarding = false
-            trip.boarding_timer = 0.0
-        } else {
-            trip.boarding_timer -= dt
-            if !trip.akbil_beeped && trip.boarding_timer <= trip.boarding_duration * 0.65 {
-                trip.akbil_beeped = true
-                ev.play_akbil = true
-            }
-            if trip.boarding_timer <= 0.0 {
-                trip.boarding = false
-                trip.boarding_timer = 0.0
-                trip.stops_completed += 1
-                trip.next_stop_idx += 1
-                ev.play_door = true
-                ev.completed_stop = true
-                if trip.next_stop_idx >= stops.len() {
-                    trip.trip_finished = true
-                }
-            }
+    } else if door_toggle_pressed {
+        if !trip.boarding_ready_to_close {
+            trip.notice_kind = 2
+            trip.notice_timer = 3.0
+        }
+        trip.boarding = false
+        trip.boarding_ready_to_close = false
+        trip.stops_completed += 1
+        trip.next_stop_idx += 1
+        ev.play_door = true
+        ev.just_closed_doors = true
+        ev.completed_stop = true
+        if trip.next_stop_idx >= stops.len() {
+            trip.trip_finished = true
         }
     }
     ev

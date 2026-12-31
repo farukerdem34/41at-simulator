@@ -24,6 +24,35 @@ pub struct Pedestrian {
     pub target_z: f64
 }
 
+/// Returns deterministic waiting passenger count for a stop based on stop importance.
+pub fn waiting_count_for_stop(stop_idx: u64, is_major: bool, total_stops: u64) -> u64 {
+    if stop_idx + 1 >= total_stops {
+        0
+    } else if is_major {
+        4 + (stop_idx % 3)
+    } else {
+        2 + (stop_idx % 3)
+    }
+}
+
+/// Returns deterministic alighting passenger count for a stop (everyone alights at terminus).
+pub fn alighting_count_for_stop(
+    stop_idx: u64,
+    is_major: bool,
+    total_stops: u64,
+    onboard: i32,
+) -> i32 {
+    if onboard <= 0 {
+        return 0
+    }
+    if stop_idx + 1 >= total_stops {
+        return onboard
+    }
+    let extra: u64 = if is_major { 1 } else { 0 }
+    let want = 1 + ((stop_idx + extra) % 3).to_i32()
+    if want < onboard { want } else { onboard }
+}
+
 pub fn init_pedestrians(
     route: [RoutePoint],
     stops: [Stop],
@@ -67,14 +96,39 @@ pub fn init_pedestrians(
         })
     }
 
-    // 3 waiting passengers at each bus stop
+    // 14 initial hidden onboard passengers matching make_bus_state().passengers_onboard
+    for k in 0..14 {
+        peds.push(Pedestrian {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            yaw_deg: 0.0,
+            route_dist: bus_dist,
+            side_offset: 8.6,
+            walk_dir: 1.0,
+            speed: 1.45 + (k % 3).to_f64() * 0.12,
+            walk_phase: 0.0,
+            coat_idx: (k % 6).to_i32(),
+            state: 4,
+            stop_idx: 0,
+            seg_hint: 0,
+            target_x: 0.0,
+            target_z: 0.0,
+        })
+    }
+
+    // Variable waiting passengers at each bus stop (0 at final terminus)
     for s_idx in 0..stops.len() {
         let st = stops[s_idx]
+        let count = waiting_count_for_stop(s_idx, st.is_major, stops.len())
         let pose = sample_route_at_dist(route, st.route_dist, 0)
-        for k in 0..3 {
-            let offset_f = (k.to_f64() - 1.0) * 1.15
-            let px = st.x + pose.fx * offset_f - pose.fz * 0.25
-            let pz = st.z + pose.fz * offset_f + pose.fx * 0.25
+        for k in 0..count {
+            let col = (k % 3).to_f64() - 1.0
+            let row = (k / 3).to_f64()
+            let offset_f = col * 1.05
+            let offset_r = 0.25 + row * 0.75
+            let px = st.x + pose.fx * offset_f - pose.fz * offset_r
+            let pz = st.z + pose.fz * offset_f + pose.fx * offset_r
             let yaw_deg = std.f64.atan2(pose.fz, -pose.fx) * 180.0 / std.f64.PI
             peds.push(Pedestrian {
                 x: px,
@@ -84,7 +138,7 @@ pub fn init_pedestrians(
                 route_dist: st.route_dist,
                 side_offset: 8.5,
                 walk_dir: 1.0,
-                speed: 1.65,
+                speed: 1.55 + ((s_idx + k) % 4).to_f64() * 0.10,
                 walk_phase: 0.0,
                 coat_idx: ((s_idx + k) % 6).to_i32(),
                 state: 1,
@@ -104,8 +158,8 @@ pub fn update_pedestrians(
     mut bus: BusState,
     route: [RoutePoint],
     stops: [Stop],
-    trip: TripState,
-    just_opened_doors: bool,
+    mut trip: TripState,
+    ev: StopEvents,
     total_len: f64,
     dt: f64,
 ) -> bool {
@@ -125,30 +179,72 @@ pub fn update_pedestrians(
     let alight_target_x = mid_door_x - 3.6 * cos_y
     let alight_target_z = mid_door_z + 3.6 * sin_y
 
-    // When doors open at a stop, spawn 1-2 alighting passengers from hidden onboard pool
-    let alighted_spawned: i32 = 0
-    if just_opened_doors && bus.passengers_onboard > 2 {
+    if ev.just_opened_doors {
+        let waiting_cnt: i32 = 0
         for i in 0..peds.len() {
-            if alighted_spawned >= 2 || bus.passengers_onboard <= 1 {
-                break
-            }
-            if peds[i].state == 4 {
-                let p = peds[i]
-                p.state = 3
-                p.x = mid_door_x
-                p.y = bus.y + 0.16
-                p.z = mid_door_z
-                p.target_x = alight_target_x + alighted_spawned.to_f64() * 0.8 * sin_y
-                p.target_z = alight_target_z + alighted_spawned.to_f64() * 0.8 * cos_y
-                p.route_dist = bus.route_dist
-                p.side_offset = 8.6
-                bus.passengers_onboard -= 1
+            let p = peds[i]
+            if p.state == 1 && p.stop_idx == trip.next_stop_idx {
+                p.state = 2
                 peds[i] = p
-                alighted_spawned += 1
+                waiting_cnt += 1
+            }
+        }
+        trip.stop_boarding_total = waiting_cnt
+        trip.stop_boarded = 0
+
+        let is_maj = if trip.next_stop_idx < stops.len() { stops[trip.next_stop_idx].is_major } else { false }
+        trip.stop_alighting_total = alighting_count_for_stop(trip.next_stop_idx, is_maj, stops.len(), bus.passengers_onboard)
+        trip.stop_alighted = 0
+        trip.akbil_cooldown = 0.0
+        trip.alight_cooldown = 0.0
+    }
+
+    if ev.just_closed_doors {
+        for i in 0..peds.len() {
+            let p = peds[i]
+            if p.state == 2 {
+                p.state = 1
+                p.walk_phase = 0.0
+                peds[i] = p
             }
         }
     }
 
+    if trip.boarding {
+        trip.akbil_cooldown = std.f64.max(0.0, trip.akbil_cooldown - dt)
+        trip.alight_cooldown = std.f64.max(0.0, trip.alight_cooldown - dt)
+
+        // Staggered alighting from middle door
+        if trip.stop_alighted < trip.stop_alighting_total && trip.alight_cooldown <= 0.0 && bus.passengers_onboard > 0 {
+            let spawned = for i in 0..peds.len() {
+                if peds[i].state == 4 {
+                    let p = peds[i]
+                    let stagger = (trip.stop_alighted % 3).to_f64() * 0.7
+                    p.state = 3
+                    p.x = mid_door_x
+                    p.y = bus.y + 0.16
+                    p.z = mid_door_z
+                    p.target_x = alight_target_x + stagger * sin_y
+                    p.target_z = alight_target_z + stagger * cos_y
+                    p.route_dist = bus.route_dist
+                    p.side_offset = 8.6
+                    peds[i] = p
+                    break true
+                }
+            } else {
+                false
+            }
+            // Decrement even if no hidden slot was left so alighting never deadlocks
+            if spawned || bus.passengers_onboard > 0 {
+                bus.passengers_onboard -= 1
+                trip.stop_alighted += 1
+                trip.total_alighted += 1
+                trip.alight_cooldown = 0.55
+            }
+        }
+    }
+
+    let boarded_this_tick = false
     for i in 0..peds.len() {
         let p = peds[i]
         if p.state == 4 {
@@ -175,26 +271,30 @@ pub fn update_pedestrians(
         } else if p.state == 1 {
             // Waiting at stop shelter
             p.walk_phase = 0.0
-            if trip.boarding && p.stop_idx == trip.next_stop_idx {
-                p.state = 2
-            }
         } else if p.state == 2 {
-            // Walking from shelter to bus front door
+            // Walking to bus front door and queuing for one-by-one Akbil tap
             if !trip.boarding || p.stop_idx != trip.next_stop_idx {
-                // Bus departed; convert back to sidewalk walker or stay
-                if p.stop_idx < stops.len() {
-                    p.state = 0
-                    p.route_dist = stops[p.stop_idx].route_dist
-                }
+                p.state = 1
+                p.walk_phase = 0.0
             } else {
                 let dx = front_door_x - p.x
                 let dz = front_door_z - p.z
                 let dist = std.f64.sqrt(dx * dx + dz * dz)
-                if dist < 1.15 {
-                    p.state = 4
-                    p.walk_phase = 0.0
-                    bus.passengers_onboard += 1
-                    someone_boarded = true
+                if dist < 1.25 {
+                    if !boarded_this_tick && trip.akbil_cooldown <= 0.0 {
+                        p.state = 4
+                        p.walk_phase = 0.0
+                        bus.passengers_onboard += 1
+                        trip.stop_boarded += 1
+                        trip.total_boarded += 1
+                        trip.total_fare_tl += AKBIL_FARE_TL
+                        trip.akbil_cooldown = 0.70
+                        someone_boarded = true
+                        boarded_this_tick = true
+                    } else {
+                        p.walk_phase = 0.0
+                        p.yaw_deg = std.f64.atan2(dx, dz) * 180.0 / std.f64.PI
+                    }
                 } else {
                     let step = p.speed * 1.3 * dt
                     p.x += (dx / dist) * step
@@ -223,6 +323,10 @@ pub fn update_pedestrians(
         }
 
         peds[i] = p
+    }
+
+    if trip.boarding {
+        trip.boarding_ready_to_close = (trip.stop_boarded >= trip.stop_boarding_total) && (trip.stop_alighted >= trip.stop_alighting_total)
     }
 
     someone_boarded

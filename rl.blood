@@ -6,6 +6,7 @@ pub const KEY_A: i32 = 65
 pub const KEY_C: i32 = 67
 pub const KEY_D: i32 = 68
 pub const KEY_E: i32 = 69
+pub const KEY_F: i32 = 70
 pub const KEY_H: i32 = 72
 pub const KEY_L: i32 = 76
 pub const KEY_N: i32 = 78

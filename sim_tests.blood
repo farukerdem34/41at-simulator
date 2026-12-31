@@ -152,28 +152,65 @@ test "parked car OBB SAT collision avoids side-lane false positives and resolves
     assert bus_front.speed < 1.0
 }
 
-test "stop boarding timer and trip progression" {
+test "stop bay alignment, manual door control, and trip progression" {
+    let route = parse_route_text("0.0 100.0 0.0\n0.0 100.0 400.0\n")?
     let stops: Vec<Stop> = [
-        Stop { x: 0.0, y: 100.0, z: 0.0, is_major: true, route_dist: 0.0, name: "Ayazağa" },
-        Stop { x: 0.0, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Yeşiltepe" },
+        Stop { x: -8.5, y: 100.0, z: 40.0, is_major: true, route_dist: 40.0, name: "Ayazağa" },
+        Stop { x: -8.5, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Yeşiltepe" },
     ]
-    let bus = make_bus_state(5.0, 100.0, 0.0, 0.0)
-    bus.speed = 0.2
-    let trip = new_trip_state(stops, bus)
-    let ev1 = update_trip_loop(mut trip, bus, stops, 0.1)
-    assert trip.boarding
-    assert ev1.play_door
 
-    let ev2 = update_trip_loop(mut trip, bus, stops, 2.0)
-    assert ev2.play_akbil
-    assert trip.boarding
+    // Bus in opposite lane (+2.4 instead of right lane -4.2) is not aligned
+    let wrong_lane_bus = make_bus_state(2.4, 100.0, 40.0, 0.0)
+    let align_bad = check_stop_alignment(wrong_lane_bus, stops[0], route)
+    assert !align_bad.in_bay
 
-    let ev3 = update_trip_loop(mut trip, bus, stops, 2.5)
-    assert ev3.completed_stop
-    assert ev3.play_door
+    // Bus facing wrong way is not aligned
+    let wrong_dir_bus = make_bus_state(-4.2, 100.0, 40.0, std.f64.PI)
+    let align_dir = check_stop_alignment(wrong_dir_bus, stops[0], route)
+    assert !align_dir.in_bay
+
+    // Bus in right-lane bay while moving cannot open doors
+    let moving_bus = make_bus_state(-4.2, 100.0, 40.0, 0.0)
+    moving_bus.speed = 3.0
+    let align_ok = check_stop_alignment(moving_bus, stops[0], route)
+    assert align_ok.in_bay
+    assert !align_ok.is_stopped
+
+    let trip = new_trip_state(stops, moving_bus)
+    let ev_moving = update_trip_loop(mut trip, moving_bus, route, stops, true, 0.1)
     assert !trip.boarding
+    assert !ev_moving.just_opened_doors
+
+    // Stop the bus in bay and press F to open doors
+    moving_bus.speed = 0.2
+    let ev_ready = update_trip_loop(mut trip, moving_bus, route, stops, false, 0.1)
+    assert trip.in_stop_bay
+    assert trip.can_open_doors
+    assert !ev_ready.just_opened_doors
+
+    let ev_open = update_trip_loop(mut trip, moving_bus, route, stops, true, 0.1)
+    assert trip.boarding
+    assert ev_open.play_door
+    assert ev_open.just_opened_doors
+
+    // Pressing F again closes doors manually and advances stop
+    let ev_close = update_trip_loop(mut trip, moving_bus, route, stops, true, 0.1)
+    assert !trip.boarding
+    assert ev_close.play_door
+    assert ev_close.just_closed_doors
+    assert ev_close.completed_stop
     assert trip.stops_completed == 1
     assert trip.next_stop_idx == 1
+    assert trip.notice_kind == 2
+
+    // Driving past stop 1 by >35m marks stop missed without score penalty
+    moving_bus.route_dist = 240.0
+    let ev_miss = update_trip_loop(mut trip, moving_bus, route, stops, false, 0.1)
+    assert ev_miss.missed_stop
+    assert trip.stops_missed == 1
+    assert trip.notice_kind == 1
+    assert trip.trip_finished
+    assert compute_trip_score(100.0, 5) == 150
 }
 
 test "turkish ascii transliteration and formatting" {
@@ -281,33 +318,105 @@ test "bidirectional traffic stops for red lights and detects collisions" {
     assert cdx * cdx + cdz * cdz >= 40.0 * 40.0
 }
 
-test "pedestrians walk on sidewalks and board bus when doors open at stop" {
+test "pedestrians walk on sidewalks, queue one-by-one for akbil, and alight at terminus" {
     let route = parse_route_text("0.0 100.0 0.0\n0.0 100.0 300.0\n")?
     let stops: Vec<Stop> = [
-        Stop { x: 8.5, y: 100.0, z: 20.0, is_major: true, route_dist: 20.0, name: "Ayazağa" },
+        Stop { x: -8.5, y: 100.0, z: 20.0, is_major: true, route_dist: 20.0, name: "Ayazağa" },
+        Stop { x: -8.5, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Davutpaşa YTÜ" },
     ]
-    let bus = make_bus_state(2.4, 100.0, 15.0, 0.0)
-    bus.route_dist = 15.0
-    let peds = init_pedestrians(route, stops, 300.0, 15.0)
-    assert peds.len() == 53
+    assert waiting_count_for_stop(0, true, 2) == 4
+    assert waiting_count_for_stop(1, false, 3) == 3
+    assert waiting_count_for_stop(1, true, 2) == 0
+    assert alighting_count_for_stop(1, true, 2, 12) == 12
 
-    // Walkers advance along sidewalk
+    let bus = make_bus_state(-4.2, 100.0, 20.0, 0.0)
+    bus.route_dist = 20.0
+    let peds = init_pedestrians(route, stops, 300.0, 20.0)
+    // 50 walkers + 14 initial onboard + 4 waiting at stop 0 + 0 at final stop 1
+    assert peds.len() == 68
+
     let w0_z = peds[0].z
     let trip = new_trip_state(stops, bus)
-    let _ev = update_trip_loop(mut trip, bus, stops, 0.1)
+    let ev = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
+    assert ev.just_opened_doors
     assert trip.boarding
 
-    // Simulate boarding walk from stop to front door
-    let boarded_any = false
+    // Open doors: 4 waiting start walking, alighting begins
+    let no_ev = StopEvents {
+        play_door: false,
+        just_opened_doors: false,
+        just_closed_doors: false,
+        completed_stop: false,
+        missed_stop: false,
+    }
+    let _b0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev, 300.0, 0.1)
+    assert trip.stop_boarding_total == 4
+    assert trip.stop_alighting_total >= 1
+    assert trip.stop_alighting_total <= 3
+    assert !trip.boarding_ready_to_close
+
+    // Step enough time for passengers to reach door, but check one-by-one Akbil cadence
+    let boarded_events: i32 = 0
     for _step in 0..80 {
-        let b = update_pedestrians(mut peds, mut bus, route, stops, trip, false, 300.0, 0.1)
+        let b = update_pedestrians(mut peds, mut bus, route, stops, mut trip, no_ev, 300.0, 0.1)
         if b {
-            boarded_any = true
+            boarded_events += 1
         }
     }
-    assert boarded_any
-    assert bus.passengers_onboard > 14
+    assert boarded_events == 4
+    assert trip.stop_boarded == 4
+    assert trip.total_boarded == 4
+    assert trip.total_fare_tl == 4 * AKBIL_FARE_TL
+    assert trip.stop_alighted == trip.stop_alighting_total
+    assert trip.boarding_ready_to_close
+    assert bus.passengers_onboard == 14 + 4 - trip.stop_alighting_total
     assert peds[0].z != w0_z
+
+    // Close stop 0 and drive to final stop (index 1) where all remaining onboard passengers alight
+    let ev_close = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
+    assert ev_close.just_closed_doors
+    assert trip.next_stop_idx == 1
+
+    bus.z = 200.0
+    bus.route_dist = 200.0
+    let ev_last_open = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
+    assert ev_last_open.just_opened_doors
+    let _bl0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev_last_open, 300.0, 0.1)
+    assert trip.stop_boarding_total == 0
+    assert trip.stop_alighting_total == bus.passengers_onboard + 1
+    for _step in 0..150 {
+        let _bl = update_pedestrians(mut peds, mut bus, route, stops, mut trip, no_ev, 300.0, 0.1)
+    }
+    assert bus.passengers_onboard == 0
+    assert trip.boarding_ready_to_close
+}
+
+test "early door close reverts unboarded passengers back to waiting at stop" {
+    let route = parse_route_text("0.0 100.0 0.0\n0.0 100.0 300.0\n")?
+    let stops: Vec<Stop> = [
+        Stop { x: -8.5, y: 100.0, z: 20.0, is_major: true, route_dist: 20.0, name: "Ayazağa" },
+        Stop { x: -8.5, y: 100.0, z: 200.0, is_major: false, route_dist: 200.0, name: "Davutpaşa YTÜ" },
+    ]
+    let bus = make_bus_state(-4.2, 100.0, 20.0, 0.0)
+    bus.route_dist = 20.0
+    let peds = init_pedestrians(route, stops, 300.0, 20.0)
+    let trip = new_trip_state(stops, bus)
+
+    let ev_open = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
+    let _b0 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev_open, 300.0, 0.1)
+    // Close immediately before anyone reaches the front door
+    let ev_close = update_trip_loop(mut trip, bus, route, stops, true, 0.1)
+    let _b1 = update_pedestrians(mut peds, mut bus, route, stops, mut trip, ev_close, 300.0, 0.1)
+    assert trip.total_boarded == 0
+    assert trip.total_fare_tl == 0
+
+    let waiting_at_stop0: i32 = 0
+    for i in 0..peds.len() {
+        if peds[i].state == 1 && peds[i].stop_idx == 0 {
+            waiting_at_stop0 += 1
+        }
+    }
+    assert waiting_at_stop0 == 4
 }
 
 test "atmosphere time-of-day presets and lighting curves" {

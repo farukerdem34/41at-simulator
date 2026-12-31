@@ -90,6 +90,28 @@ fn draw_iett_stop(s: Stop, route: [RoutePoint]) needs { Rl } {
     Rl.draw_bus_shelter(s.x.to_f32(), s.y.to_f32(), s.z.to_f32(), yaw_deg, s.is_major)
 }
 
+priv fn draw_stop_bay(s: Stop, route: [RoutePoint], aligned: bool, doors_open: bool) needs { Rl } {
+    let pose = sample_route_at_dist(route, s.route_dist, 0)
+    let yaw_deg = (std.f64.atan2(pose.fx, pose.fz) * 180.0 / std.f64.PI).to_f32()
+    let rx = -pose.fz
+    let rz = pose.fx
+    let bx = (pose.x + rx * 4.6).to_f32()
+    let by = (pose.y + 0.04).to_f32()
+    let bz = (pose.z + rz * 4.6).to_f32()
+    let pitch_deg = pose.pitch_deg.to_f32()
+
+    let is_ok = aligned || doors_open
+    let cr: u8 = if is_ok { 52 } else { 236 }
+    let cg: u8 = if is_ok { 218 } else { 178 }
+    let cb: u8 = if is_ok { 112 } else { 46 }
+
+    Rl.draw_oriented_box(bx, by, bz, yaw_deg, pitch_deg, 0.0, 0.0, 0.0, 3.2, 0.015, 14.8, cr, cg, cb, 55)
+    Rl.draw_oriented_box(bx, by, bz, yaw_deg, pitch_deg, 1.65, 0.01, 0.0, 0.16, 0.025, 15.0, cr, cg, cb, 220)
+    Rl.draw_oriented_box(bx, by, bz, yaw_deg, pitch_deg, -1.65, 0.01, 0.0, 0.16, 0.025, 15.0, cr, cg, cb, 220)
+    Rl.draw_oriented_box(bx, by, bz, yaw_deg, pitch_deg, 0.0, 0.01, 7.45, 3.46, 0.025, 0.18, cr, cg, cb, 220)
+    Rl.draw_oriented_box(bx, by, bz, yaw_deg, pitch_deg, 0.0, 0.01, -7.45, 3.46, 0.025, 0.18, cr, cg, cb, 220)
+}
+
 fn draw_building(b: Building, seed: i32) needs { Rl } {
     let x = b.x.to_f32()
     let y = b.y.to_f32()
@@ -467,6 +489,7 @@ pub fn render_world_scene(
         if dx * dx + dz * dz <= cull_stop2 {
             draw_iett_stop(s, world.route)
             if !trip.trip_finished && i == trip.next_stop_idx {
+                draw_stop_bay(s, world.route, trip.in_stop_bay, trip.boarding)
                 let pulse = (std.f64.sin(sim_time * 4.0) * 0.4 + 0.6).to_f32()
                 let beacon_y = s.y.to_f32() + 5.2 + pulse
                 Rl.draw_cylinder(s.x.to_f32(), beacon_y, s.z.to_f32(), 0.05, 0.55, 1.1, 8, 46, 224, 102, 210)
@@ -902,23 +925,52 @@ pub fn render_hud(
     render_gps_minimap(world, bus, traffic, trip)
 
     // Top-left: single clean smoked route/stop strip (no heavy borders)
-    Rl.draw_rect(18, 16, 460, 32, 14, 16, 20, 165)
+    Rl.draw_rect(18, 16, 520, 32, 14, 16, 20, 165)
     let total_stops = world.stops.len()
     if trip.trip_finished || trip.next_stop_idx >= total_stops {
         Rl.draw_text(std.bytes.of_str("41AT  |  Davutpasa YTU  |  Sefer Tamamlandi"), 28, 24, 15, 226, 230, 235, 255)
     } else {
         let stop_name = to_ascii_tr(world.stops[trip.next_stop_idx].name)
-        let dist_txt = fmt_distance(trip.dist_to_stop)
-        let line = "41AT  |  ${stop_name}  |  ${dist_txt}"
-        Rl.draw_text(std.bytes.of_str(line), 28, 24, 15, 232, 235, 240, 255)
+        if trip.boarding && trip.boarding_ready_to_close {
+            let line = "41AT  |  ${stop_name}  |  Hazir - [F] Kapilari Kapat"
+            Rl.draw_text(std.bytes.of_str(line), 28, 24, 15, 92, 228, 134, 255)
+        } else if trip.boarding {
+            let line = "41AT  |  ${stop_name}  |  Binis ${trip.stop_boarded}/${trip.stop_boarding_total}  Inis ${trip.stop_alighted}/${trip.stop_alighting_total}"
+            Rl.draw_text(std.bytes.of_str(line), 28, 24, 15, 236, 192, 82, 255)
+        } else if trip.can_open_doors {
+            let line = "41AT  |  ${stop_name}  |  [F] Kapilari Ac"
+            Rl.draw_text(std.bytes.of_str(line), 28, 24, 15, 92, 228, 134, 255)
+        } else {
+            let dist_txt = fmt_distance(trip.dist_to_stop)
+            let line = "41AT  |  ${stop_name}  |  ${dist_txt}"
+            Rl.draw_text(std.bytes.of_str(line), 28, 24, 15, 232, 235, 240, 255)
+        }
     }
 
     // Hairline 2px boarding progress bar only while doors are open
-    if trip.boarding && trip.boarding_duration > 0.1 {
-        let pct = std.f64.clamp(1.0 - trip.boarding_timer / trip.boarding_duration, 0.0, 1.0)
-        let bar_w = (pct * 460.0).to_i32()
-        Rl.draw_rect(18, 48, 460, 2, 32, 36, 42, 180)
-        Rl.draw_rect(18, 48, bar_w, 2, 224, 174, 46, 235)
+    if trip.boarding {
+        let total_ops = trip.stop_boarding_total + trip.stop_alighting_total
+        let pct: f64 = if total_ops > 0 {
+            std.f64.clamp((trip.stop_boarded + trip.stop_alighted).to_f64() / total_ops.to_f64(), 0.0, 1.0)
+        } else {
+            1.0
+        }
+        let bar_w = (pct * 520.0).to_i32()
+        Rl.draw_rect(18, 48, 520, 2, 32, 36, 42, 180)
+        let br: u8 = if trip.boarding_ready_to_close { 74 } else { 224 }
+        let bg: u8 = if trip.boarding_ready_to_close { 218 } else { 174 }
+        let bb: u8 = if trip.boarding_ready_to_close { 120 } else { 46 }
+        Rl.draw_rect(18, 48, bar_w, 2, br, bg, bb, 235)
+    }
+
+    if trip.notice_timer > 0.0 && trip.notice_kind != 0 {
+        let notice_txt = if trip.notice_kind == 1 {
+            "Durak gecildi"
+        } else {
+            "Kapilar erken kapatildi"
+        }
+        Rl.draw_rect(18, 54, 220, 24, 14, 16, 20, 175)
+        Rl.draw_text(std.bytes.of_str(notice_txt), 28, 60, 13, 236, 178, 46, 245)
     }
 
     // Top-right: quiet environment readout (clock, temperature, grade %, wet surface)
@@ -938,54 +990,74 @@ pub fn render_hud(
     Rl.draw_text(std.bytes.of_str(env_txt), 996, 23, 14, er, eg, eb, 245)
 
     // Bottom-right: minimal automotive instrument cluster (hidden in first-person where 3D cluster is visible)
+    let trip_score = compute_trip_score(bus.comfort_score, trip.total_boarded)
     if should_show_2d_cluster(opts) {
-        Rl.draw_rect(1026, 610, 236, 92, 12, 14, 18, 185)
-        Rl.draw_rect(1026, 610, 236, 1, 68, 74, 84, 180)
+        Rl.draw_rect(1026, 590, 236, 112, 12, 14, 18, 185)
+        Rl.draw_rect(1026, 590, 236, 1, 68, 74, 84, 180)
 
         let kmh = std.f64.round(std.f64.abs(bus.speed) * 3.6).to_i64()
         let kmh_txt = "${kmh}"
-        Rl.draw_text(std.bytes.of_str(kmh_txt), 1042, 622, 36, 242, 244, 247, 255)
-        Rl.draw_text(std.bytes.of_str("km/h"), 1112, 642, 13, 138, 144, 154, 255)
+        Rl.draw_text(std.bytes.of_str(kmh_txt), 1042, 602, 36, 242, 244, 247, 255)
+        Rl.draw_text(std.bytes.of_str("km/h"), 1112, 622, 13, 138, 144, 154, 255)
 
         let g_txt = gear_label(bus.gear)
-        Rl.draw_text(std.bytes.of_str(g_txt), 1206, 626, 24, 226, 178, 52, 255)
+        Rl.draw_text(std.bytes.of_str(g_txt), 1206, 606, 24, 226, 178, 52, 255)
         if bus.harsh_g_timer > 0.05 {
-            Rl.draw_text(std.bytes.of_str("G"), 1184, 632, 15, 232, 142, 48, 245)
+            Rl.draw_text(std.bytes.of_str("G"), 1184, 612, 15, 232, 142, 48, 245)
         }
 
         // Subtle 3px RPM bar
         let rpm_frac = std.f64.clamp((bus.rpm - 650.0) / 1600.0, 0.0, 1.0)
         let rpm_w = (rpm_frac * 204.0).to_i32()
-        Rl.draw_rect(1042, 666, 204, 3, 38, 42, 48, 220)
+        Rl.draw_rect(1042, 646, 204, 3, 38, 42, 48, 220)
         let rr: u8 = if bus.rpm > 1950.0 { 220 } else { 188 }
         let rg: u8 = if bus.rpm > 1950.0 { 95 } else { 196 }
         let rb: u8 = if bus.rpm > 1950.0 { 65 } else { 206 }
-        Rl.draw_rect(1042, 666, rpm_w, 3, rr, rg, rb, 240)
+        Rl.draw_rect(1042, 646, rpm_w, 3, rr, rg, rb, 240)
 
         // Compact bottom status line: air pressure, passenger count, signals, brakes/doors
         let air_s = fmt_fixed_1(bus.air_bar)
         let status_txt = "${air_s} bar  |  ${bus.passengers_onboard} yolcu"
-        Rl.draw_text(std.bytes.of_str(status_txt), 1042, 678, 13, 158, 164, 174, 255)
+        Rl.draw_text(std.bytes.of_str(status_txt), 1042, 658, 13, 158, 164, 174, 255)
 
         let blink = std.f64.sin(sim_time * 7.5) > 0.0
         if bus.left_signal && blink {
-            Rl.draw_text(std.bytes.of_str("<"), 1184, 677, 15, 65, 225, 110, 255)
+            Rl.draw_text(std.bytes.of_str("<"), 1184, 657, 15, 65, 225, 110, 255)
         }
         if bus.right_signal && blink {
-            Rl.draw_text(std.bytes.of_str(">"), 1200, 677, 15, 65, 225, 110, 255)
+            Rl.draw_text(std.bytes.of_str(">"), 1200, 657, 15, 65, 225, 110, 255)
         }
         if bus.doors_open {
-            Rl.draw_text(std.bytes.of_str("KAPI"), 1216, 678, 12, 232, 165, 58, 255)
+            Rl.draw_text(std.bytes.of_str("KAPI"), 1216, 658, 12, 232, 165, 58, 255)
         } else if opts.handbrake {
-            Rl.draw_text(std.bytes.of_str("(P)"), 1226, 678, 13, 228, 72, 62, 255)
+            Rl.draw_text(std.bytes.of_str("(P)"), 1226, 658, 13, 228, 72, 62, 255)
         }
+
+        let econ_txt = "${trip.total_fare_tl} TL  |  Skor ${trip_score}"
+        Rl.draw_text(std.bytes.of_str(econ_txt), 1042, 680, 14, 224, 184, 72, 245)
+    }
+
+    // Compact trip summary card on finish
+    if trip.trip_finished {
+        Rl.draw_rect(430, 210, 420, 230, 12, 14, 18, 215)
+        Rl.draw_rect_lines(430, 210, 420, 230, 74, 82, 94, 220)
+        Rl.draw_text(std.bytes.of_str("41AT SEFER OZETI"), 456, 232, 20, 236, 192, 82, 255)
+        let l_stops = "Duraklar: ${trip.stops_completed} tamamlandi, ${trip.stops_missed} gecildi"
+        let l_pax = "Yolcu: ${trip.total_boarded} bindi, ${trip.total_alighted} indi"
+        let l_fare = "Akbil Geliri: ${trip.total_fare_tl} TL"
+        let comfort_pct = std.f64.round(bus.comfort_score).to_i64()
+        let l_score = "Konfor: ${comfort_pct}%  |  Sefer Skoru: ${trip_score}"
+        Rl.draw_text(std.bytes.of_str(l_stops), 456, 276, 15, 224, 228, 234, 255)
+        Rl.draw_text(std.bytes.of_str(l_pax), 456, 308, 15, 224, 228, 234, 255)
+        Rl.draw_text(std.bytes.of_str(l_fare), 456, 340, 15, 92, 228, 134, 255)
+        Rl.draw_text(std.bytes.of_str(l_score), 456, 372, 15, 236, 192, 82, 255)
     }
 
     // Optional quiet key hint bar toggled via F2 (off by default)
     if opts.show_help {
         Rl.draw_rect(168, 676, 840, 26, 12, 14, 18, 170)
         Rl.draw_text(
-            std.bytes.of_str("W/S: Gaz-Fren | A/D: Yon | SPACE: Fren | C: Kamera | T: Saat | Q/E: Sinyal | H: Korna | N: Durak | F1: HUD"),
+            std.bytes.of_str("W/S: Gaz-Fren | A/D: Yon | SPACE: Fren | F: Kapi | C: Kamera | T: Saat | Q/E: Sinyal | H: Korna | N: Durak | F1: HUD"),
             178,
             683,
             12,

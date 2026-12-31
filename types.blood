@@ -119,23 +119,38 @@ pub struct AudioHandles {
     pub thud: i32
 }
 
-@derive(Copy)
+pub const AKBIL_FARE_TL: i32 = 27
+
 pub struct TripState {
     pub next_stop_idx: u64
     pub stops_completed: u64
+    pub stops_missed: u64
     pub boarding: bool
-    pub boarding_timer: f64
-    pub boarding_duration: f64
-    pub akbil_beeped: bool
+    pub in_stop_bay: bool
+    pub can_open_doors: bool
+    pub boarding_ready_to_close: bool
+    pub stop_boarding_total: i32
+    pub stop_boarded: i32
+    pub stop_alighting_total: i32
+    pub stop_alighted: i32
+    pub akbil_cooldown: f64
+    pub alight_cooldown: f64
+    pub total_boarded: i32
+    pub total_alighted: i32
+    pub total_fare_tl: i32
     pub trip_finished: bool
     pub dist_to_stop: f64
+    pub notice_kind: i32
+    pub notice_timer: f64
 }
 
 @derive(Copy)
 pub struct StopEvents {
     pub play_door: bool
-    pub play_akbil: bool
+    pub just_opened_doors: bool
+    pub just_closed_doors: bool
     pub completed_stop: bool
+    pub missed_stop: bool
 }
 
 pub struct TerrainCell {
