@@ -8,3 +8,4 @@ build/
 *.o
 *.obj
 /at_sim
+.env
