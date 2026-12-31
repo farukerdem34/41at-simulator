@@ -1400,20 +1400,20 @@ void rl_draw_cockpit(
 
     // Animated steering column & smooth torus bus steering wheel (clear of dash)
     rlPushMatrix();
-    rlTranslatef(0.76f, 1.69f, 4.93f);
-    rlRotatef(44.0f, 1.0f, 0.0f, 0.0f);
-    DrawCylinderEx((Vector3){ 0.0f, 0.0f, 0.02f }, (Vector3){ 0.0f, 0.0f, 0.34f }, 0.038f, 0.050f, 12, make_color(28, 31, 36, 255));
+    rlTranslatef(0.76f, 1.70f, 4.90f);
+    rlRotatef(48.0f, 1.0f, 0.0f, 0.0f);
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, 0.02f }, (Vector3){ 0.0f, 0.0f, 0.40f }, 0.042f, 0.056f, 12, make_color(28, 31, 36, 255));
     rlRotatef(-steer_wheel_deg, 0.0f, 0.0f, 1.0f);
     // Center horn pad with IETT yellow trim ring
-    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.018f }, (Vector3){ 0.0f, 0.0f, 0.024f }, 0.068f, 0.070f, 16, make_color(34, 37, 43, 255));
-    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.021f }, (Vector3){ 0.0f, 0.0f, -0.015f }, 0.050f, 0.050f, 16, make_color(240, 192, 30, 255));
-    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.024f }, (Vector3){ 0.0f, 0.0f, -0.017f }, 0.042f, 0.042f, 16, make_color(24, 26, 32, 255));
-    // 3 sleek spokes sized to 0.180m rim
-    DrawCube((Vector3){ -0.095f, 0.0f, 0.0f }, 0.15f, 0.026f, 0.020f, make_color(44, 48, 55, 255));
-    DrawCube((Vector3){ +0.095f, 0.0f, 0.0f }, 0.15f, 0.026f, 0.020f, make_color(44, 48, 55, 255));
-    DrawCube((Vector3){ 0.0f, -0.095f, 0.0f }, 0.028f, 0.15f, 0.020f, make_color(44, 48, 55, 255));
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.020f }, (Vector3){ 0.0f, 0.0f, 0.026f }, 0.082f, 0.084f, 16, make_color(34, 37, 43, 255));
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.023f }, (Vector3){ 0.0f, 0.0f, -0.017f }, 0.060f, 0.060f, 16, make_color(240, 192, 30, 255));
+    DrawCylinderEx((Vector3){ 0.0f, 0.0f, -0.026f }, (Vector3){ 0.0f, 0.0f, -0.019f }, 0.050f, 0.050f, 16, make_color(24, 26, 32, 255));
+    // 3 sleek spokes sized to 0.230m rim
+    DrawCube((Vector3){ -0.120f, 0.0f, 0.0f }, 0.205f, 0.032f, 0.022f, make_color(44, 48, 55, 255));
+    DrawCube((Vector3){ +0.120f, 0.0f, 0.0f }, 0.205f, 0.032f, 0.022f, make_color(44, 48, 55, 255));
+    DrawCube((Vector3){ 0.0f, -0.120f, 0.0f }, 0.034f, 0.205f, 0.022f, make_color(44, 48, 55, 255));
     // Smooth shaded 3D torus rim with top-center yellow stripe
-    draw_torus_rim(0.180f, 0.017f, 40, 10);
+    draw_torus_rim(0.230f, 0.020f, 44, 10);
     rlPopMatrix();
 
     // Animated windshield wipers
