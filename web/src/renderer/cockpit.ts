@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FrameState } from '../wasm/bridge.ts';
 import { computeBeamIntensity, createHeadlightRig, type HeadlightRig } from './lightEffects.ts';
+import { PlayerBusModel } from './playerBus.ts';
 
 function applyDirectionalShading(geo: THREE.BufferGeometry, srgbHex: number): THREE.BufferGeometry {
   const pos = geo.getAttribute('position');
@@ -118,7 +119,8 @@ function drawClusterDial(
 
 export class BusRigRenderer {
   readonly cockpitGroup = new THREE.Group();
-  readonly exteriorGroup = new THREE.Group();
+  readonly exteriorGroup: THREE.Group;
+  private readonly playerBus: PlayerBusModel;
   private readonly fpHeadlights: HeadlightRig = createHeadlightRig({
     singlePool: true,
     poolStart: 6.2,
@@ -129,17 +131,6 @@ export class BusRigRenderer {
     coneRadius: 3.0,
     lightY: 0.85,
     lensGlow: false,
-  });
-  private readonly extHeadlights: HeadlightRig = createHeadlightRig({
-    lampSpacing: 0.92,
-    lightY: 0.85,
-    poolStart: 5.8,
-    poolLength: 32,
-    poolWidth: 2.8,
-    poolY: 0.09,
-    coneLength: 22,
-    coneRadius: 2.2,
-    lensGlow: true,
   });
 
   private readonly clusterCanvas: HTMLCanvasElement;
@@ -161,15 +152,13 @@ export class BusRigRenderer {
   private readonly btnDoorMat: THREE.MeshBasicMaterial;
   private readonly btnHeadMat: THREE.MeshBasicMaterial;
   private readonly btnWiperMat: THREE.MeshBasicMaterial;
-  private readonly extBrakeMat: THREE.MeshBasicMaterial;
-  private readonly extHeadMat: THREE.MeshBasicMaterial;
   private lastClusterRedraw = -1;
 
   constructor(scene: THREE.Scene) {
     this.cockpitGroup.rotation.order = 'YXZ';
-    this.exteriorGroup.rotation.order = 'YXZ';
     this.fpHeadlights.group.rotation.order = 'YXZ';
-    this.extHeadlights.group.rotation.order = 'YXZ';
+    this.playerBus = new PlayerBusModel();
+    this.exteriorGroup = this.playerBus.group;
 
     // Cluster CanvasTexture (512x192, sRGB + pixelated nearest filter)
     this.clusterCanvas = document.createElement('canvas');
@@ -412,52 +401,7 @@ export class BusRigRenderer {
     this.rainStreaksGroup.add(new THREE.LineSegments(streakGeo, streakMat));
     this.cockpitGroup.add(this.rainStreaksGroup);
 
-    // Build Exterior 3rd-person IETT Bus
-    const ebox = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): void => {
-      const geo = applyDirectionalShading(new THREE.BoxGeometry(w, h, d), color);
-      const m = new THREE.Mesh(
-        geo,
-        new THREE.MeshBasicMaterial({ vertexColors: true }),
-      );
-      m.position.set(x, y, z);
-      this.exteriorGroup.add(m);
-    };
-    // Wheels
-    ebox(0.35, 0.9, 0.9, 0x24262c, -1.15, 0.45, 3.2);
-    ebox(0.35, 0.9, 0.9, 0x24262c, 1.15, 0.45, 3.2);
-    ebox(0.35, 0.9, 0.9, 0x24262c, -1.15, 0.45, -3.2);
-    ebox(0.35, 0.9, 0.9, 0x24262c, 1.15, 0.45, -3.2);
-    // Yellow body + white roof + AC pod
-    ebox(2.55, 2.75, 11.4, 0xf5c61c, 0, 1.85, 0);
-    ebox(2.45, 0.14, 11.2, 0xf2f4f6, 0, 3.28, 0);
-    ebox(1.65, 0.24, 2.8, 0xe4e8ec, 0, 3.45, -0.5);
-    // Window strips
-    ebox(0.05, 1.15, 9.8, 0x222a36, -1.29, 2.15, -0.1);
-    ebox(0.05, 1.15, 9.8, 0x222a36, 1.29, 2.15, -0.1);
-    ebox(2.38, 1.45, 0.06, 0x222a36, 0, 2.05, 5.71);
-    ebox(2.20, 0.95, 0.06, 0x222a36, 0, 2.15, -5.71);
-    // 41AT LED destination boards
-    ebox(1.75, 0.42, 0.05, 0x1a1e24, 0, 2.98, 5.72);
-    ebox(1.48, 0.30, 0.05, 0xff8600, 0, 2.98, 5.75);
-    ebox(0.04, 0.26, 0.95, 0xff8600, 1.30, 2.92, 2.8);
-
-    this.extHeadMat = new THREE.MeshBasicMaterial({ color: 0xfff8cd });
-    this.extBrakeMat = new THREE.MeshBasicMaterial({ color: 0xe11c1c });
-    for (const sx of [-0.92, 0.92]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.06), this.extHeadMat);
-      hl.position.set(sx, 0.85, 5.72);
-      this.exteriorGroup.add(hl);
-      const bl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.06), this.extBrakeMat);
-      bl.position.set(sx, 0.90, -5.72);
-      this.exteriorGroup.add(bl);
-    }
-
-    scene.add(
-      this.cockpitGroup,
-      this.exteriorGroup,
-      this.fpHeadlights.group,
-      this.extHeadlights.group,
-    );
+    scene.add(this.cockpitGroup, this.exteriorGroup, this.fpHeadlights.group);
   }
 
   update(state: FrameState): void {
@@ -468,14 +412,11 @@ export class BusRigRenderer {
     this.cockpitGroup.visible = state.firstPerson;
     this.exteriorGroup.visible = !state.firstPerson;
     const beamInt = computeBeamIntensity(state.headlightsOn, state.nightFactor, state.isWet);
-    const activeRig = state.firstPerson ? this.fpHeadlights : this.extHeadlights;
-    const idleRig = state.firstPerson ? this.extHeadlights : this.fpHeadlights;
-    idleRig.setIntensity(0);
-    activeRig.group.position.set(posX, posY, posZ);
-    activeRig.group.rotation.set(-state.busPitch, state.busYaw, -state.busRoll);
-    activeRig.setIntensity(beamInt, state.isWet);
 
     if (state.firstPerson) {
+      this.fpHeadlights.group.position.set(posX, posY, posZ);
+      this.fpHeadlights.group.rotation.set(-state.busPitch, state.busYaw, -state.busRoll);
+      this.fpHeadlights.setIntensity(beamInt, state.isWet);
       this.cockpitGroup.position.set(posX, posY, posZ);
       this.cockpitGroup.rotation.set(-state.busPitch, state.busYaw, -state.busRoll);
 
@@ -508,10 +449,10 @@ export class BusRigRenderer {
         this.redrawCluster(state);
       }
     } else {
+      this.fpHeadlights.setIntensity(0);
       this.exteriorGroup.position.set(posX, posY, posZ);
       this.exteriorGroup.rotation.set(-state.busPitch, state.busYaw, -state.busRoll);
-      this.extBrakeMat.color.setHex(state.braking ? 0xff2828 : 0x8a1818);
-      this.extHeadMat.color.setHex(beamInt > 0.05 ? 0xfff8cd : 0xc0c5cc);
+      this.playerBus.update(state, beamInt);
     }
   }
 
