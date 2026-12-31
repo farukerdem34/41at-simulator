@@ -5,6 +5,7 @@ export class InputController {
   private mouseDx = 0;
   private mouseDy = 0;
   private enabled = false;
+  private aiDebugEnabled = false;
 
   constructor(targetEl: HTMLElement) {
     window.addEventListener('keydown', (e) => {
@@ -17,7 +18,8 @@ export class InputController {
         e.code === 'ArrowLeft' ||
         e.code === 'ArrowRight' ||
         e.code === 'F1' ||
-        e.code === 'F2'
+        e.code === 'F2' ||
+        e.code === 'F3'
       ) {
         e.preventDefault();
       }
@@ -35,6 +37,7 @@ export class InputController {
         else if (e.code === 'KeyF') this.edgeMask |= 1 << 9;
         else if (e.code === 'F1' || e.code === 'KeyU') this.edgeMask |= 1 << 10;
         else if (e.code === 'F2' || e.key === '?') this.edgeMask |= 1 << 11;
+        else if (e.code === 'F3') this.aiDebugEnabled = !this.aiDebugEnabled;
       }
 
       this.held.add(e.code);
@@ -102,5 +105,9 @@ export class InputController {
     this.mouseDx = 0;
     this.mouseDy = 0;
     return { inputBits, edgeBits, mouseDx, mouseDy };
+  }
+
+  isAiDebugEnabled(): boolean {
+    return this.aiDebugEnabled;
   }
 }

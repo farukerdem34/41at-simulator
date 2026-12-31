@@ -1,11 +1,15 @@
+import * as THREE from 'three';
 import { type FrameState, ROUTE_DIRECTIONS, type StaticWorldBuffers, TRAFFIC_STRIDE } from './wasm/bridge.ts';
 
 const HUD_W = 1280;
 const HUD_H = 720;
+const VTYPE_LABELS = ['TAXI', 'SEDAN', 'MINIBUS', 'BUS', 'TRUCK'];
+const MODE_LABELS = ['CRUISE', 'LANE', 'STOP', 'CROSS', 'MERGE', 'TURN', 'INC'];
 
 export class RetroHudRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly projVec = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -17,12 +21,21 @@ export class RetroHudRenderer {
     this.ctx.imageSmoothingEnabled = false;
   }
 
-  render(state: FrameState, world: StaticWorldBuffers, traffic: Float32Array): void {
+  render(
+    state: FrameState,
+    world: StaticWorldBuffers,
+    traffic: Float32Array,
+    camera?: THREE.Camera,
+    aiDebug = false,
+  ): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, HUD_W, HUD_H);
     if (!state.showHud) return;
 
     this.renderGpsMinimap(state, world, traffic);
+    if (aiDebug) {
+      this.renderAiDebugOverlay(state, traffic, camera);
+    }
 
     // Top-left: single clean smoked route/stop strip with 8-bit pixel border
     ctx.fillStyle = 'rgba(14, 16, 20, 0.82)';
@@ -196,18 +209,102 @@ export class RetroHudRenderer {
     // Optional key hint bar toggled via F2 or ?
     if (state.showHelp) {
       ctx.fillStyle = 'rgba(12, 14, 18, 0.88)';
-      ctx.fillRect(168, 676, 940, 26);
+      ctx.fillRect(118, 676, 1044, 26);
       ctx.strokeStyle = '#444a54';
       ctx.lineWidth = 1;
-      ctx.strokeRect(168, 676, 940, 26);
+      ctx.strokeRect(118, 676, 1044, 26);
       ctx.fillStyle = '#afb6c0';
       ctx.font = 'bold 12px monospace';
       ctx.fillText(
-        'W/S: Gaz-Fren | A/D: Yön | SPACE: Fren | F: Kapı | C: Kamera | T: Saat | Q/E: Sinyal | H: Korna | N: Durak | F1/U: HUD',
-        178,
+        'W/S: Gaz-Fren | A/D: Yön | SPACE: Fren | F: Kapı | C: Kamera | T: Saat | Q/E: Sinyal | H: Korna | N: Durak | F1: HUD | F3: AI Debug',
+        128,
         689,
       );
     }
+  }
+
+  private renderAiDebugOverlay(state: FrameState, traffic: Float32Array, camera?: THREE.Camera): void {
+    const ctx = this.ctx;
+    const nCars = Math.floor(traffic.length / TRAFFIC_STRIDE);
+    let cCruise = 0;
+    let cLane = 0;
+    let cStop = 0;
+    let cJunc = 0;
+    let cInc = 0;
+
+    for (let i = 0; i < nCars; i++) {
+      const o = i * TRAFFIC_STRIDE;
+      const mode = Math.round(traffic[o + 10]);
+      if (mode === 0) cCruise++;
+      else if (mode === 1) cLane++;
+      else if (mode === 2) cStop++;
+      else if (mode === 3 || mode === 4 || mode === 5) cJunc++;
+      else cInc++;
+
+      if (camera) {
+        const wx = traffic[o];
+        const wy = traffic[o + 1];
+        const wz = traffic[o + 2];
+        const dx = wx - state.busX;
+        const dz = wz - state.busZ;
+        if (dx * dx + dz * dz <= 85 * 85) {
+          this.projVec.set(wx, wy + 2.4, wz).project(camera);
+          if (
+            this.projVec.z >= -1 &&
+            this.projVec.z <= 1 &&
+            this.projVec.x >= -0.95 &&
+            this.projVec.x <= 0.95 &&
+            this.projVec.y >= -0.95 &&
+            this.projVec.y <= 0.95
+          ) {
+            const sx = Math.round((this.projVec.x * 0.5 + 0.5) * HUD_W);
+            const sy = Math.round((-this.projVec.y * 0.5 + 0.5) * HUD_H);
+            const vtype = Math.max(0, Math.min(4, Math.round(traffic[o + 5])));
+            const lightBits = Math.round(traffic[o + 7]);
+            const spd = Math.round(traffic[o + 9] * 3.6);
+            const tgt = Math.round(traffic[o + 11] * 3.6);
+            let ind = '';
+            if (lightBits & 8) ind += ' !!';
+            else {
+              if (lightBits & 2) ind += ' <';
+              if (lightBits & 4) ind += ' >';
+            }
+            if (lightBits & 16) ind += ' *';
+            const modeLbl = MODE_LABELS[mode] ?? 'UNK';
+            const label = `${VTYPE_LABELS[vtype]} [${modeLbl}] ${spd}/${tgt}${ind}`;
+            ctx.font = 'bold 11px monospace';
+            const tw = Math.ceil(ctx.measureText(label).width) + 8;
+            ctx.fillStyle = 'rgba(10, 12, 16, 0.82)';
+            ctx.fillRect(sx - Math.round(tw / 2), sy - 16, tw, 15);
+            ctx.fillStyle =
+              mode === 6 || mode === 2
+                ? '#ff9d3b'
+                : mode === 1 || mode === 3 || mode === 4 || mode === 5
+                  ? '#5ce4e6'
+                  : '#9bf29b';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, sx - Math.round(tw / 2) + 4, sy - 8);
+          }
+        }
+      }
+    }
+
+    const barY = state.noticeTimer > 0 && state.noticeKind !== 0 ? 84 : 56;
+    ctx.fillStyle = 'rgba(12, 15, 20, 0.86)';
+    ctx.fillRect(18, barY, 560, 24);
+    ctx.strokeStyle = '#3c8894';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(18, barY, 560, 24);
+    ctx.fillStyle = '#6fe6f2';
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      `AI DEBUG | Aktif:${nCars} | CRUISE:${cCruise} LANE:${cLane} STOP:${cStop} JUNC:${cJunc} INC:${cInc}`,
+      26,
+      barY + 12,
+    );
   }
 
   private renderGpsMinimap(state: FrameState, world: StaticWorldBuffers, traffic: Float32Array): void {
