@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 
 // Minimal canvas stub so procedural light textures can be constructed under Node.
 const stubCtx = {
@@ -46,5 +47,47 @@ assert.notEqual(a.leftHip, b.leftHip);
 assert.notEqual(a.leftHip, a.rightHip);
 assert.ok(a.leftKnee >= 0 && a.rightKnee >= 0);
 assert.ok(Math.abs(a.bob) <= 0.03);
+
+// Pool stability: handles stay tied to their source index while NPCs move/leave
+const { DynamicEntitiesManager } = await import('../src/renderer/dynamicEntities.ts');
+const emptyWorld = {
+  direction: 'ayazaga-to-ytu' as const,
+  route: new Float32Array(0), stops: new Float32Array(0), terrain: new Float32Array(0),
+  polyBuildings: new Float32Array(0), bldVerts: new Float32Array(0), bldTris: new Float32Array(0),
+  boxBuildings: new Float32Array(0), sideRoads: new Float32Array(0), waterTris: new Float32Array(0),
+  parkTris: new Float32Array(0), lamps: new Float32Array(0), trees: new Float32Array(0),
+  tlights: new Float32Array(0), crosswalks: new Float32Array(0), osmWalls: new Float32Array(0),
+  parkedCars: new Float32Array(0), lmSkyscrapers: new Float32Array(0), lmWaters: new Float32Array(0),
+  lmGantries: new Float32Array(0), lmFlags: new Float32Array(0), lmWalls: new Float32Array(0),
+  stopNames: [], weatherLabel: '',
+};
+const scene = new THREE.Scene();
+const mgr = new DynamicEntitiesManager(scene, emptyWorld as never);
+const frame = {
+  busX: 0, busY: 0, busZ: 0, nextStopIdx: -1, tripFinished: true, inStopBay: false, boarding: false,
+  simTime: 0, isWet: false, headlightsOn: false, nightFactor: 0, windKmh: 0,
+};
+const carAt = (x: number, z: number, type = 1, speed = 10, id = 0) => {
+  const a = new Float32Array(13);
+  a[0] = x; a[2] = z; a[5] = type; a[9] = speed; a[12] = id;
+  return a;
+};
+const twoCars = new Float32Array(26);
+twoCars.set(carAt(10, 20, 1, 10, 0), 0);
+twoCars.set(carAt(30, 20, 3, 10, 1), 13);
+mgr.update(scene, { ...frame, simTime: 0 } as never, twoCars, new Float32Array(0), new Float32Array(0), new Float32Array(0));
+const pools = (mgr as unknown as { vehicleHandles: Array<{ group: THREE.Group; wheels: THREE.Mesh[] } | null> }).vehicleHandles;
+const car0 = pools[0]!;
+const car1 = pools[1]!;
+assert.ok(car0 && car1 && car0 !== car1, 'distinct per-index handles');
+const wheelBefore = car0.wheels[0].rotation.x;
+mgr.update(scene, { ...frame, simTime: 0.05 } as never, twoCars, new Float32Array(0), new Float32Array(0), new Float32Array(0));
+assert.ok(pools[0] === car0 && pools[1] === car1, 'handles stay stable across frames');
+assert.notEqual(car0.wheels[0].rotation.x, wheelBefore, 'wheels spin with speed');
+// Removing car 0 must not reassign car 1's handle
+mgr.update(scene, { ...frame, simTime: 0.1 } as never, carAt(30, 20, 3, 10, 1), new Float32Array(0), new Float32Array(0), new Float32Array(0));
+assert.ok(pools[1] === car1, 'remaining car keeps its handle');
+assert.equal(car0.group.visible, false, 'removed car hidden');
+mgr.dispose(scene);
 
 console.log('npc models ok');

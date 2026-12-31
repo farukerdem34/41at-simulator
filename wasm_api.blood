@@ -674,7 +674,7 @@ pub fn sim_get_f32_len(handle: u64, section: i32) -> u32 {
                         n_act += 1
                     }
                 }
-                (n_act * 12).to_u32()
+                (n_act * 13).to_u32()
             },
             101 => (app.pedestrians.len() * 7).to_u32(),
             102 => (app.rain_drops.len() * 4).to_u32(),
@@ -976,7 +976,7 @@ pub fn sim_copy_f32(handle: u64, section: i32, mut out: [f32]) -> u32 {
                     if !tc.active {
                         continue
                     }
-                    if k + 12 > cap { break }
+                    if k + 13 > cap { break }
                     let light_bits: i32 = (if tc.braking { 1 } else { 0 })
                         | (if tc.left_blinker { 2 } else { 0 })
                         | (if tc.right_blinker { 4 } else { 0 })
@@ -994,7 +994,8 @@ pub fn sim_copy_f32(handle: u64, section: i32, mut out: [f32]) -> u32 {
                     out[k + 9] = tc.speed.to_f32()
                     out[k + 10] = tc.ai_mode.to_f32()
                     out[k + 11] = tc.target_speed.to_f32()
-                    k += 12
+                    out[k + 12] = i.to_f32()
+                    k += 13
                 }
             },
             101 => {

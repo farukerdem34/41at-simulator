@@ -19,12 +19,17 @@ interface TrafficLightMesh {
 
 const COAT_COLORS = [0x2a4062, 0x913438, 0xbca27a, 0x3e5c40, 0x7a683e, 0x4c4e56];
 const CAR_COLORS = [0xebedf0, 0xb4bac4, 0x2c4876, 0x9e3232, 0x405446, 0x282b30];
+const TRAFFIC_CULL_DIST = 280;
+const PED_CULL_DIST = 165;
 
 export class DynamicEntitiesManager {
   private readonly rootGroup = new THREE.Group();
   private readonly factory = new NpcModelFactory();
-  private readonly trafficPools: VehicleHandles[][] = [[], [], [], [], []];
-  private readonly pedPool: PedHandles[] = [];
+  private readonly vehicleHandles: Array<VehicleHandles | null> = [];
+  private readonly vehicleTypes: number[] = [];
+  private readonly vehicleSeen: number[] = [];
+  private readonly pedHandles: Array<PedHandles | null> = [];
+  private readonly pedSeen: number[] = [];
   private readonly tlightList: TrafficLightMesh[] = [];
   private readonly stopBayGroup = new THREE.Group();
   private readonly stopBayFillMat: THREE.MeshBasicMaterial;
@@ -36,6 +41,7 @@ export class DynamicEntitiesManager {
   private readonly route: Float32Array;
   private lastStopIdx = -1;
   private lastSimTime = 0;
+  private frameId = 0;
 
   constructor(scene: THREE.Scene, world: StaticWorldBuffers) {
     this.stops = world.stops;
@@ -144,30 +150,38 @@ export class DynamicEntitiesManager {
     for (const g of geos) g.dispose();
     for (const m of mats) m.dispose();
     scene.remove(this.rootGroup);
-    for (const pool of this.trafficPools) pool.length = 0;
-    this.pedPool.length = 0;
+    this.vehicleHandles.length = 0;
+    this.vehicleTypes.length = 0;
+    this.vehicleSeen.length = 0;
+    this.pedHandles.length = 0;
+    this.pedSeen.length = 0;
     this.tlightList.length = 0;
   }
 
-  private ensureVehicle(type: number, index: number): VehicleHandles {
-    const pool = this.trafficPools[type];
-    while (pool.length <= index) {
-      const handles = this.factory.createVehicle(type);
-      handles.group.visible = false;
-      this.rootGroup.add(handles.group);
-      pool.push(handles);
+  private ensureVehicle(index: number, type: number): VehicleHandles {
+    const existing = this.vehicleHandles[index];
+    if (existing && this.vehicleTypes[index] === type) {
+      return existing;
     }
-    return pool[index];
+    if (existing) {
+      this.rootGroup.remove(existing.group);
+    }
+    const handles = this.factory.createVehicle(type);
+    handles.group.visible = false;
+    this.rootGroup.add(handles.group);
+    this.vehicleHandles[index] = handles;
+    this.vehicleTypes[index] = type;
+    return handles;
   }
 
   private ensurePed(index: number): PedHandles {
-    while (this.pedPool.length <= index) {
-      const handles = this.factory.createPedestrian();
-      handles.group.visible = false;
-      this.rootGroup.add(handles.group);
-      this.pedPool.push(handles);
-    }
-    return this.pedPool[index];
+    const existing = this.pedHandles[index];
+    if (existing) return existing;
+    const handles = this.factory.createPedestrian();
+    handles.group.visible = false;
+    this.rootGroup.add(handles.group);
+    this.pedHandles[index] = handles;
+    return handles;
   }
 
   update(
@@ -216,14 +230,15 @@ export class DynamicEntitiesManager {
       this.stopBeaconMesh.visible = false;
     }
 
-    // 3. Dynamic Traffic Cars
+    // 3. Dynamic Traffic Cars (stable per-source-index handles)
     const dt = Math.max(0, Math.min(0.1, state.simTime - this.lastSimTime));
     this.lastSimTime = state.simTime;
+    this.frameId++;
     const headlightsOn = state.isWet || state.headlightsOn || state.nightFactor > 0.25;
     const ambientBeam = computeBeamIntensity(state.headlightsOn, state.nightFactor, state.isWet);
     const blinkOn = Math.sin(state.simTime * 7.5) > 0;
-    const used = [0, 0, 0, 0, 0];
     const nTraffic = Math.floor(traffic.length / TRAFFIC_STRIDE);
+    const cull2 = TRAFFIC_CULL_DIST * TRAFFIC_CULL_DIST;
     for (let i = 0; i < nTraffic; i++) {
       const o = i * TRAFFIC_STRIDE;
       const x = traffic[o];
@@ -231,11 +246,13 @@ export class DynamicEntitiesManager {
       const z = traffic[o + 2];
       const dx = x - state.busX;
       const dz = z - state.busZ;
-      if (dx * dx + dz * dz > 280 * 280) continue;
+      if (dx * dx + dz * dz > cull2) continue;
 
       const vtype = Math.max(0, Math.min(4, Math.round(traffic[o + 5])));
-      const vm = this.ensureVehicle(vtype, used[vtype]);
-      used[vtype]++;
+      const carId = Math.max(0, Math.round(traffic[o + 12]));
+      const vm = this.ensureVehicle(carId, vtype);
+      vm.group.visible = true;
+      this.vehicleSeen[carId] = this.frameId;
 
       const yaw = (traffic[o + 3] * Math.PI) / 180;
       const pitch = (traffic[o + 4] * Math.PI) / 180;
@@ -249,7 +266,6 @@ export class DynamicEntitiesManager {
       const rightBlink = ((lightBits & 4) !== 0 || (lightBits & 8) !== 0) && blinkOn;
       const flashing = (lightBits & 16) !== 0;
 
-      vm.group.visible = true;
       const lean = -steerRad * Math.min(1, Math.abs(speed) / 16) * 0.06;
       vm.group.position.set(x, y, z);
       vm.group.rotation.set(-pitch, yaw, lean);
@@ -277,14 +293,14 @@ export class DynamicEntitiesManager {
       vm.tailGlowMat.color.setHex(braking ? 0xff2a18 : 0xb01812);
       for (const s of vm.tailGlows) s.visible = tailIntensity > 0.03;
     }
-    for (let t = 0; t < this.trafficPools.length; t++) {
-      const pool = this.trafficPools[t];
-      for (let k = used[t]; k < pool.length; k++) pool[k].group.visible = false;
+    for (let i = 0; i < this.vehicleHandles.length; i++) {
+      const h = this.vehicleHandles[i];
+      if (h && this.vehicleSeen[i] !== this.frameId) h.group.visible = false;
     }
 
-    // 4. Pedestrians
-    let pedUsed = 0;
+    // 4. Pedestrians (stable per-source-index handles)
     const nPeds = Math.floor(peds.length / 7);
+    const pedCull2 = PED_CULL_DIST * PED_CULL_DIST;
     for (let i = 0; i < nPeds; i++) {
       const o = i * 7;
       const pstate = Math.round(peds[o + 6]);
@@ -294,11 +310,11 @@ export class DynamicEntitiesManager {
       const z = peds[o + 2];
       const dx = x - state.busX;
       const dz = z - state.busZ;
-      if (dx * dx + dz * dz > 165 * 165) continue;
+      if (dx * dx + dz * dz > pedCull2) continue;
 
-      const pm = this.ensurePed(pedUsed);
-      pedUsed++;
+      const pm = this.ensurePed(i);
       pm.group.visible = true;
+      this.pedSeen[i] = this.frameId;
       pm.group.position.set(x, y, z);
       pm.group.rotation.y = (peds[o + 3] * Math.PI) / 180;
       const walkPhase = peds[o + 4];
@@ -307,7 +323,10 @@ export class DynamicEntitiesManager {
       const moving = pstate === 0 || pstate === 2 || pstate === 3;
       animatePedestrian(pm, walkPhase, moving, state.simTime, i);
     }
-    for (let k = pedUsed; k < this.pedPool.length; k++) this.pedPool[k].group.visible = false;
+    for (let i = 0; i < this.pedHandles.length; i++) {
+      const h = this.pedHandles[i];
+      if (h && this.pedSeen[i] !== this.frameId) h.group.visible = false;
+    }
 
     // 5. Rain streaks
     this.rainLines.visible = state.isWet;

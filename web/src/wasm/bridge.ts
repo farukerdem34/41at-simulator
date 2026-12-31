@@ -146,7 +146,7 @@ export interface StaticWorldBuffers {
 }
 
 export const ROUTE_STRIDE = 8;
-export const TRAFFIC_STRIDE = 12;
+export const TRAFFIC_STRIDE = 13;
 
 export const AUDIO_BIT = {
   HORN: 1 << 0,
