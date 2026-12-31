@@ -260,7 +260,7 @@ class GeometryBuilder {
     }
   }
 
-  toGeometry(uvScale = 0.12): THREE.BufferGeometry | null {
+  toGeometry(uvScale = 0.18): THREE.BufferGeometry | null {
     if (this.pos.length === 0) return null;
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
@@ -335,7 +335,7 @@ export class WorldSceneManager {
     scene.fog = this.fog;
     scene.background = new THREE.Color(0xa4caec);
 
-    this.hemiLight = new THREE.HemisphereLight(0xb8d8ff, 0x564c40, 0.82);
+    this.hemiLight = new THREE.HemisphereLight(0xc2deff, 0x625546, 0.95);
     this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -353,7 +353,7 @@ export class WorldSceneManager {
     this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: textures.groundMap,
-      roughness: 0.94,
+      roughness: 0.95,
       metalness: 0.0,
       side: THREE.DoubleSide,
       fog: true,
@@ -361,20 +361,16 @@ export class WorldSceneManager {
     this.roadMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: textures.asphaltMap,
-      bumpMap: textures.asphaltBumpMap,
-      bumpScale: 0.06,
-      roughness: 0.84,
-      metalness: 0.04,
+      roughness: 0.90,
+      metalness: 0.0,
       side: THREE.DoubleSide,
       fog: true,
     });
     this.buildingMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: textures.facadeMap,
-      bumpMap: textures.facadeBumpMap,
-      bumpScale: 0.05,
-      roughness: 0.86,
-      metalness: 0.04,
+      roughness: 0.92,
+      metalness: 0.0,
       side: THREE.DoubleSide,
       fog: true,
     });
@@ -683,14 +679,14 @@ export class WorldSceneManager {
     this.fog.density = 1.0 / fogDist;
     scene.background = fogColor;
 
-    // Update road wetness response (dry matte asphalt vs. glossy rain reflections)
+    // Update road wetness response (dry stylized 16-bit asphalt vs. wet sheen)
     if (state.isWet) {
-      this.roadMat.roughness = 0.24;
-      this.roadMat.metalness = 0.22;
-      this.roadMat.color.setHex(0xdfe6ee);
+      this.roadMat.roughness = 0.36;
+      this.roadMat.metalness = 0.14;
+      this.roadMat.color.setHex(0xe2e8f0);
     } else {
-      this.roadMat.roughness = 0.84;
-      this.roadMat.metalness = 0.04;
+      this.roadMat.roughness = 0.90;
+      this.roadMat.metalness = 0.0;
       this.roadMat.color.setHex(0xffffff);
     }
 
@@ -706,27 +702,27 @@ export class WorldSceneManager {
       const dir = new THREE.Vector3(-0.52, 0.62, -0.45).normalize();
       this.sunLight.position.set(tx + dir.x * 110, ty + dir.y * 110, tz + dir.z * 110);
       this.sunLight.color.setHex(0x88aae8);
-      this.sunLight.intensity = 0.36;
-      this.hemiLight.color.setHex(0x3a4d74);
-      this.hemiLight.groundColor.setHex(0x362a1d);
-      this.hemiLight.intensity = 0.45;
+      this.sunLight.intensity = 0.42;
+      this.hemiLight.color.setHex(0x425680);
+      this.hemiLight.groundColor.setHex(0x3e3022);
+      this.hemiLight.intensity = 0.55;
     } else {
       const elev = Math.max(0.22, Math.sin(Math.max(-0.2, Math.min(1.4, state.sunElev))));
       const horiz = Math.cos(Math.asin(Math.min(0.95, elev)));
       const lx = Math.cos(state.sunAzim) * horiz;
       const lz = Math.sin(state.sunAzim) * horiz;
       this.sunLight.position.set(tx + lx * 110, ty + elev * 110, tz + lz * 110);
-      const wetScale = state.isWet ? 0.58 : 1.0;
+      const wetScale = state.isWet ? 0.62 : 1.0;
       const warmMix = Math.max(0, Math.min(1, state.warmth));
       this.sunLight.color.setRGB(
         1.0,
         0.95 - warmMix * 0.28,
         0.86 - warmMix * 0.48,
       );
-      this.sunLight.intensity = (2.25 - state.nightFactor * 1.45) * wetScale;
-      this.hemiLight.color.setHex(state.isWet ? 0x8fa5bd : 0xb8d9ff);
-      this.hemiLight.groundColor.setHex(state.isWet ? 0x3e464d : 0x5c5042);
-      this.hemiLight.intensity = (0.82 - state.nightFactor * 0.35) * (state.isWet ? 0.9 : 1.0);
+      this.sunLight.intensity = (2.15 - state.nightFactor * 1.35) * wetScale;
+      this.hemiLight.color.setHex(state.isWet ? 0x98aec6 : 0xc2deff);
+      this.hemiLight.groundColor.setHex(state.isWet ? 0x464e56 : 0x625546);
+      this.hemiLight.intensity = (0.95 - state.nightFactor * 0.35) * (state.isWet ? 0.92 : 1.0);
     }
 
     const vMat = this.valleyPlane.material as THREE.MeshStandardMaterial;

@@ -193,18 +193,18 @@ export class BusRigRenderer {
     this.cabinLight.position.set(0.25, 2.78, 4.95);
     this.cockpitGroup.add(this.cabinLight);
 
-    // Cluster CanvasTexture (512x192, crisp LinearFilter + anisotropy)
+    // Cluster CanvasTexture (512x192, crisp 16-bit nearest-pixel gauges)
     this.clusterCanvas = document.createElement('canvas');
     this.clusterCanvas.width = 512;
     this.clusterCanvas.height = 192;
     const ctx = this.clusterCanvas.getContext('2d');
     if (!ctx) throw new Error('2D context unavailable for cockpit cluster');
     this.clusterCtx = ctx;
+    this.clusterCtx.imageSmoothingEnabled = false;
     this.clusterTex = new THREE.CanvasTexture(this.clusterCanvas);
     this.clusterTex.colorSpace = THREE.SRGBColorSpace;
-    this.clusterTex.minFilter = THREE.LinearFilter;
-    this.clusterTex.magFilter = THREE.LinearFilter;
-    this.clusterTex.anisotropy = 4;
+    this.clusterTex.minFilter = THREE.NearestFilter;
+    this.clusterTex.magFilter = THREE.NearestFilter;
     this.clusterTex.generateMipmaps = false;
 
     const shadedBox = (
@@ -547,6 +547,7 @@ export class BusRigRenderer {
 
   private redrawCluster(state: FrameState): void {
     const ctx = this.clusterCtx;
+    ctx.imageSmoothingEnabled = false;
     const backlit = Math.max(state.nightFactor, state.headlightsOn ? 0.85 : 0);
 
     ctx.fillStyle = '#0e121a';

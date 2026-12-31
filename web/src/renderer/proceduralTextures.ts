@@ -2,9 +2,7 @@ import * as THREE from 'three';
 
 export interface ProceduralTextureSet {
   asphaltMap: THREE.CanvasTexture;
-  asphaltBumpMap: THREE.CanvasTexture;
   facadeMap: THREE.CanvasTexture;
-  facadeBumpMap: THREE.CanvasTexture;
   groundMap: THREE.CanvasTexture;
 }
 
@@ -18,150 +16,110 @@ function createRng(seed: number): () => number {
   };
 }
 
-function configureTileTexture(
-  canvas: HTMLCanvasElement,
-  colorSpace: THREE.ColorSpace,
-): THREE.CanvasTexture {
+function configurePixelTile(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = colorSpace;
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true;
-  tex.anisotropy = 4;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.anisotropy = 1;
   tex.needsUpdate = true;
   return tex;
 }
 
-function buildAsphaltTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
-  const size = 256;
-  const colCanvas = document.createElement('canvas');
-  colCanvas.width = size;
-  colCanvas.height = size;
-  const colCtx = colCanvas.getContext('2d')!;
-  const colImg = colCtx.createImageData(size, size);
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bumpCtx = bumpCanvas.getContext('2d')!;
-  const bumpImg = bumpCtx.createImageData(size, size);
-
-  const rng = createRng(0x41a701);
-  for (let y = 0; y < size; y++) {
-    const streak = Math.sin((y / size) * Math.PI * 4) * 3;
-    for (let x = 0; x < size; x++) {
-      const n1 = rng();
-      const n2 = rng();
-      const coarse = (n1 - 0.5) * 18;
-      const speckle = n2 > 0.94 ? 14 : n2 < 0.06 ? -14 : 0;
-      const lum = Math.max(204, Math.min(252, Math.round(234 + coarse + speckle + streak)));
-      const bVal = Math.max(0, Math.min(255, Math.round(128 + coarse * 3.0 + speckle * 2.2)));
-
-      const i = (y * size + x) * 4;
-      colImg.data[i] = lum;
-      colImg.data[i + 1] = lum;
-      colImg.data[i + 2] = Math.min(255, lum + 2);
-      colImg.data[i + 3] = 255;
-
-      bumpImg.data[i] = bVal;
-      bumpImg.data[i + 1] = bVal;
-      bumpImg.data[i + 2] = bVal;
-      bumpImg.data[i + 3] = 255;
-    }
-  }
-  colCtx.putImageData(colImg, 0, 0);
-  bumpCtx.putImageData(bumpImg, 0, 0);
-
-  return {
-    map: configureTileTexture(colCanvas, THREE.SRGBColorSpace),
-    bump: configureTileTexture(bumpCanvas, THREE.NoColorSpace),
-  };
-}
-
-function buildFacadeTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
-  const size = 256;
-  const colCanvas = document.createElement('canvas');
-  colCanvas.width = size;
-  colCanvas.height = size;
-  const colCtx = colCanvas.getContext('2d')!;
-  const colImg = colCtx.createImageData(size, size);
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bumpCtx = bumpCanvas.getContext('2d')!;
-  const bumpImg = bumpCtx.createImageData(size, size);
-
-  const rng = createRng(0x41a702);
-  for (let y = 0; y < size; y++) {
-    // Subtle plaster horizontal band every 64px
-    const seam = y % 64 === 0 || y % 64 === 1 ? -14 : 0;
-    const bandWave = Math.sin((y / size) * Math.PI * 8) * 3;
-    for (let x = 0; x < size; x++) {
-      const grain = (rng() - 0.5) * 14;
-      const lum = Math.max(210, Math.min(255, Math.round(243 + grain + seam + bandWave)));
-      const bVal = Math.max(0, Math.min(255, Math.round(132 + grain * 2.8 + seam * 2.5)));
-
-      const i = (y * size + x) * 4;
-      colImg.data[i] = lum;
-      colImg.data[i + 1] = Math.max(0, lum - 1);
-      colImg.data[i + 2] = Math.max(0, lum - 3);
-      colImg.data[i + 3] = 255;
-
-      bumpImg.data[i] = bVal;
-      bumpImg.data[i + 1] = bVal;
-      bumpImg.data[i + 2] = bVal;
-      bumpImg.data[i + 3] = 255;
-    }
-  }
-  colCtx.putImageData(colImg, 0, 0);
-  bumpCtx.putImageData(bumpImg, 0, 0);
-
-  return {
-    map: configureTileTexture(colCanvas, THREE.SRGBColorSpace),
-    bump: configureTileTexture(bumpCanvas, THREE.NoColorSpace),
-  };
-}
-
-function buildGroundTexture(): THREE.CanvasTexture {
-  const size = 256;
+function buildAsphaltPixelTile(): THREE.CanvasTexture {
+  const size = 64;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const img = ctx.createImageData(size, size);
 
-  const rng = createRng(0x41a703);
+  const rng = createRng(0x16b17a);
   for (let y = 0; y < size; y++) {
-    const wy = Math.sin((y / size) * Math.PI * 6) * 4;
+    const track = Math.abs((y % 32) - 16) < 5 ? -6 : 0;
     for (let x = 0; x < size; x++) {
-      const wx = Math.cos((x / size) * Math.PI * 6) * 4;
-      const n = (rng() - 0.5) * 20;
-      const lum = Math.max(206, Math.min(255, Math.round(239 + n + wx + wy)));
+      // 3-tone quantized 16-bit pixel asphalt
+      const r = rng();
+      let step = 240;
+      if (r < 0.14) step = 220;
+      else if (r > 0.88) step = 250;
+      const lum = Math.max(205, Math.min(254, step + track));
       const i = (y * size + x) * 4;
       img.data[i] = lum;
-      img.data[i + 1] = Math.min(255, lum + 1);
+      img.data[i + 1] = lum;
+      img.data[i + 2] = Math.min(255, lum + 3);
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return configurePixelTile(canvas);
+}
+
+function buildFacadePixelTile(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+
+  const rng = createRng(0x16b17f);
+  for (let y = 0; y < size; y++) {
+    const cornice = y % 16 === 0 ? -18 : y % 16 === 1 ? 8 : 0;
+    const band = Math.floor(y / 16) % 2 === 0 ? 0 : -5;
+    for (let x = 0; x < size; x++) {
+      // Clean 16-bit plaster/brick block variation
+      const seam = x % 32 === 0 && Math.floor(y / 16) % 2 === 1 ? -8 : 0;
+      const r = rng();
+      const grain = r < 0.15 ? -7 : r > 0.88 ? 5 : 0;
+      const lum = Math.max(210, Math.min(255, 244 + cornice + band + seam + grain));
+      const i = (y * size + x) * 4;
+      img.data[i] = lum;
+      img.data[i + 1] = Math.max(0, lum - 1);
+      img.data[i + 2] = Math.max(0, lum - 3);
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return configurePixelTile(canvas);
+}
+
+function buildGroundPixelTile(): THREE.CanvasTexture {
+  const size = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+
+  const rng = createRng(0x16b17c);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Classic 16-bit subtle checkerboard dither + organic turf flecks
+      const checker = ((x + y) & 1) === 0 ? 4 : -4;
+      const r = rng();
+      const fleck = r < 0.16 ? -12 : r > 0.86 ? 8 : 0;
+      const lum = Math.max(208, Math.min(254, 240 + checker + fleck));
+      const i = (y * size + x) * 4;
+      img.data[i] = lum;
+      img.data[i + 1] = Math.min(255, lum + 2);
       img.data[i + 2] = Math.max(0, lum - 2);
       img.data[i + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
-  return configureTileTexture(canvas, THREE.SRGBColorSpace);
+  return configurePixelTile(canvas);
 }
 
 export function getProceduralTextures(): ProceduralTextureSet {
   if (cachedSet) return cachedSet;
-  const asphalt = buildAsphaltTextures();
-  const facade = buildFacadeTextures();
-  const groundMap = buildGroundTexture();
   cachedSet = {
-    asphaltMap: asphalt.map,
-    asphaltBumpMap: asphalt.bump,
-    facadeMap: facade.map,
-    facadeBumpMap: facade.bump,
-    groundMap,
+    asphaltMap: buildAsphaltPixelTile(),
+    facadeMap: buildFacadePixelTile(),
+    groundMap: buildGroundPixelTile(),
   };
   return cachedSet;
 }
@@ -169,9 +127,7 @@ export function getProceduralTextures(): ProceduralTextureSet {
 export function disposeProceduralTextures(): void {
   if (!cachedSet) return;
   cachedSet.asphaltMap.dispose();
-  cachedSet.asphaltBumpMap.dispose();
   cachedSet.facadeMap.dispose();
-  cachedSet.facadeBumpMap.dispose();
   cachedSet.groundMap.dispose();
   cachedSet = null;
 }
