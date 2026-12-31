@@ -1,0 +1,22 @@
+{
+  "name": "at-sim-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "sync:assets": "node scripts/sync-assets.mjs",
+    "dev": "npm run sync:assets && vite",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run build:wasm && npm run sync:assets && tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
