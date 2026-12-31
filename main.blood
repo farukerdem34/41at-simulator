@@ -216,8 +216,9 @@ pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
                 mut bus,
                 world.route,
                 world.stops,
-                trip,
+                mut trip,
                 ev.just_opened_doors,
+                ev.just_closed_doors,
                 world.total_length,
                 clamped_dt,
             )
