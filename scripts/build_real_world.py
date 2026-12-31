@@ -155,20 +155,62 @@ class Projection:
         return self.lon0 + x / self.scale_x, self.lat0 - z / self.scale_z
 
 
+class RoadWidthGrid:
+    """50m grid spatial index over OSM road segments for per-point width & road class lookups."""
+
+    def __init__(self, segs: List[Tuple[float, float, float, float, float, int]], cell: float = 50.0) -> None:
+        self.segs = segs
+        self.cell = cell
+        self.cells: Dict[Tuple[int, int], List[int]] = {}
+        for idx, (x1, z1, x2, z2, _, _) in enumerate(segs):
+            cx0 = int(math.floor(min(x1, x2) / cell))
+            cx1 = int(math.floor(max(x1, x2) / cell))
+            cz0 = int(math.floor(min(z1, z2) / cell))
+            cz1 = int(math.floor(max(z1, z2) / cell))
+            for cx in range(cx0, cx1 + 1):
+                for cz in range(cz0, cz1 + 1):
+                    self.cells.setdefault((cx, cz), []).append(idx)
+
+    def nearest(self, px: float, pz: float, max_radius: float = 18.0) -> Optional[Tuple[float, int]]:
+        """Return (half_width, road_class) of nearest OSM road segment within max_radius."""
+        steps = int(math.ceil(max_radius / self.cell))
+        cx = int(math.floor(px / self.cell))
+        cz = int(math.floor(pz / self.cell))
+        seen: Set[int] = set()
+        best_d2 = max_radius * max_radius
+        best_res: Optional[Tuple[float, int]] = None
+        for ix in range(cx - steps, cx + steps + 1):
+            for iz in range(cz - steps, cz + steps + 1):
+                for idx in self.cells.get((ix, iz), ()):
+                    if idx in seen:
+                        continue
+                    seen.add(idx)
+                    x1, z1, x2, z2, hw, rclass = self.segs[idx]
+                    dx, dz = x2 - x1, z2 - z1
+                    l2 = dx * dx + dz * dz
+                    t = 0.0 if l2 < 1e-6 else max(0.0, min(1.0, ((px - x1) * dx + (pz - z1) * dz) / l2))
+                    qx, qz = x1 + t * dx, z1 + t * dz
+                    d2 = (px - qx) ** 2 + (pz - qz) ** 2
+                    if d2 <= best_d2:
+                        best_d2 = d2
+                        best_res = (hw, rclass)
+        return best_res
+
+
 class RouteSpatialIndex:
     """100m grid hash index over one or more route polylines for fast nearest-distance queries."""
 
-    def __init__(self, routes: List[List[Tuple[float, float, float, float, int]]], cell: float = 100.0) -> None:
-        # Each segment: (ax, ay, az, ad, ab, bx, by, bz, bd, bb)
-        self.segs: List[Tuple[float, float, float, float, int, float, float, float, float, int]] = []
+    def __init__(self, routes: List[List[Tuple[float, float, float, float, int, float]]], cell: float = 100.0) -> None:
+        # Each segment: (ax, ay, az, ad, ab, ahw, bx, by, bz, bd, bb, bhw)
+        self.segs: List[Tuple[float, float, float, float, int, float, float, float, float, float, int, float]] = []
         self.cell = cell
         self.cells: Dict[Tuple[int, int], List[int]] = {}
         for route_pts in routes:
             for i in range(len(route_pts) - 1):
-                ax, ay, az, ad, ab = route_pts[i]
-                bx, by, bz, bd, bb = route_pts[i + 1]
+                ax, ay, az, ad, ab, ahw = route_pts[i]
+                bx, by, bz, bd, bb, bhw = route_pts[i + 1]
                 seg_id = len(self.segs)
-                self.segs.append((ax, ay, az, ad, ab, bx, by, bz, bd, bb))
+                self.segs.append((ax, ay, az, ad, ab, ahw, bx, by, bz, bd, bb, bhw))
                 cx0 = int(math.floor(min(ax, bx) / cell))
                 cx1 = int(math.floor(max(ax, bx) / cell))
                 cz0 = int(math.floor(min(az, bz) / cell))
@@ -179,7 +221,7 @@ class RouteSpatialIndex:
 
     def _nearest_internal(
         self, px: float, pz: float, max_radius: float
-    ) -> Optional[Tuple[float, float, float, float, float, int, float]]:
+    ) -> Optional[Tuple[float, float, float, float, float, int, float, float]]:
         steps = int(math.ceil(max_radius / self.cell))
         cx = int(math.floor(px / self.cell))
         cz = int(math.floor(pz / self.cell))
@@ -195,7 +237,7 @@ class RouteSpatialIndex:
                     if seg_id in seen:
                         continue
                     seen.add(seg_id)
-                    ax, ay, az, ad, ab, bx, by, bz, bd, bb = self.segs[seg_id]
+                    ax, ay, az, ad, ab, ahw, bx, by, bz, bd, bb, bhw = self.segs[seg_id]
                     dx = bx - ax
                     dz = bz - az
                     len2 = dx * dx + dz * dz
@@ -209,7 +251,8 @@ class RouteSpatialIndex:
                         rdist = ad + t * (bd - ad)
                         is_br = 1 if (ab or bb) else 0
                         yaw = math.degrees(math.atan2(dx, dz))
-                        best_res = (math.sqrt(d2), qx, qy, qz, rdist, is_br, yaw)
+                        hw = ahw + t * (bhw - ahw)
+                        best_res = (math.sqrt(d2), qx, qy, qz, rdist, is_br, yaw, hw)
         return best_res
 
     def nearest(self, px: float, pz: float, max_radius: float) -> Optional[Tuple[float, float, float, float, float, int]]:
@@ -218,6 +261,11 @@ class RouteSpatialIndex:
         if res is None:
             return None
         return res[:6]
+
+    def nearest_hw(self, px: float, pz: float, max_radius: float = 40.0) -> float:
+        """Return local route half_width within max_radius, defaulting to 7.2."""
+        res = self._nearest_internal(px, pz, max_radius)
+        return res[7] if res is not None else 7.2
 
     def nearest_yaw(self, px: float, pz: float, max_radius: float) -> float:
         """Return tangent yaw in degrees of closest segment within max_radius."""
@@ -231,7 +279,94 @@ def det_range(key: str, salt: str, lo: float, hi: float) -> float:
     return lo + frac * (hi - lo)
 
 
-def parse_height(props: dict, is_mosque: bool, key: str) -> float:
+def norm_tr(s: str) -> str:
+    return (
+        s.lower()
+        .replace("\u0307", "")
+        .replace("ı", "i")
+        .replace("ğ", "g")
+        .replace("ü", "u")
+        .replace("ş", "s")
+        .replace("ö", "o")
+        .replace("ç", "c")
+    )
+
+
+# Normalized name substring -> (fallback_height_m, forced_kind_or_None)
+# kind: 0=apartman, 1=mosque, 2=glass skyscraper, 3=commercial/institutional, 4=historic
+KNOWN_LANDMARK_PROFILES: List[Tuple[str, float, Optional[int]]] = [
+    ("sapphire", 236.0, 2),
+    ("ferko signature", 175.0, 2),
+    ("trump", 155.0, 2),
+    ("torun center", 148.0, 2),
+    ("torun tower", 148.0, 2),
+    ("metrocity", 143.0, 2),
+    ("ozdilek", 140.0, 2),
+    ("kanyon", 120.0, 2),
+    ("maya akar", 110.0, 2),
+    ("zorlu", 110.0, 2),
+    ("yapikredi plaza", 78.0, 2),
+    ("polat plaza", 72.0, 2),
+    ("1. levent plaza", 54.0, 2),
+    ("pol center", 48.0, 2),
+    ("cevahir", 52.0, 3),
+    ("perpa ticaret merkezi", 43.0, 3),
+    ("cemil tascioglu", 36.0, 3),
+    ("sehir hastanesi", 36.0, 3),
+    ("mef universitesi", 20.0, 3),
+    ("istinye universitesi", 20.0, 3),
+    ("beykent universitesi", 20.0, 3),
+    ("fakulte", 20.0, 3),
+    ("panorama 1453", 22.0, 4),
+    ("istanbul surlari", 12.0, 4),
+    ("mihrimah sultan", 26.0, 1),
+]
+
+NAMED_BUILDING_COLORS: Dict[str, int] = {
+    "white": 0, "ivory": 0, "cream": 0, "snow": 0, "offwhite": 0,
+    "beige": 1, "yellow": 1, "lightyellow": 1, "tan": 1, "sand": 1, "gold": 1, "khaki": 1, "ochre": 1,
+    "red": 2, "brown": 2, "maroon": 2, "orange": 2, "terracotta": 2, "brick": 2, "salmon": 2, "pink": 2,
+    "grey": 3, "gray": 3, "silver": 3, "blue": 3, "slate": 3, "black": 3, "charcoal": 3, "green": 3,
+}
+
+
+def match_landmark_profile(name_norm: str) -> Optional[Tuple[float, Optional[int]]]:
+    if not name_norm:
+        return None
+    for kw, fh, fkind in KNOWN_LANDMARK_PROFILES:
+        if kw in name_norm:
+            return fh, fkind
+    return None
+
+
+def parse_building_color(props: dict, kind: int, key: str) -> int:
+    if kind == 2:
+        return int(det_range(key, "s", 0.0, 2.999))
+    raw_col = props.get("building:colour")
+    if raw_col:
+        cstr = str(raw_col).strip().lower().split(";")[0]
+        if cstr in NAMED_BUILDING_COLORS:
+            return NAMED_BUILDING_COLORS[cstr]
+        if cstr.startswith("#") and len(cstr) == 7:
+            try:
+                r = int(cstr[1:3], 16)
+                g = int(cstr[3:5], 16)
+                b = int(cstr[5:7], 16)
+                if max(r, g, b) - min(r, g, b) < 28:
+                    return 0 if (r + g + b) >= 620 else 3
+                if r > b + 35 and r > g + 22:
+                    return 2
+                if r > b + 25 and g > b + 15:
+                    return 1
+                if b >= r:
+                    return 3
+                return 0
+            except ValueError:
+                pass
+    return int(det_range(key, "c", 0.0, 3.999))
+
+
+def parse_height(props: dict, is_mosque: bool, key: str, profile_h: Optional[float] = None) -> float:
     raw_h = props.get("height")
     if raw_h is not None:
         m = re.search(r"[-+]?\d+(?:\.\d+)?", str(raw_h).replace(",", "."))
@@ -248,9 +383,11 @@ def parse_height(props: dict, is_mosque: bool, key: str) -> float:
             if 1.0 <= lv <= 90.0:
                 return max(4.0, lv * 3.3)
 
+    if profile_h is not None:
+        return profile_h
     if is_mosque:
         return 18.0
-    btype = str(props.get("building", "yes")).lower()
+    btype = str(props.get("building") or props.get("building:part") or "yes").lower()
     if btype in ("commercial", "office", "retail", "hotel", "hospital", "university"):
         return det_range(key, "h", 16.0, 30.0)
     if btype in ("industrial", "warehouse"):
@@ -412,9 +549,10 @@ def build_route_and_stops(
     route_geojson: dict,
     dem: DemGrid,
     osm_bridge_segments: List[Tuple[float, float, float, float]],
+    road_width_grid: RoadWidthGrid,
     proj: Projection,
     rel_id: int,
-) -> Tuple[List[Tuple[float, float, float, float, int]], List[Tuple[float, float, float, int, float, str]]]:
+) -> Tuple[List[Tuple[float, float, float, float, int, float]], List[Tuple[float, float, float, int, float, str]]]:
     rel_key = f"relation/{rel_id}"
     features = route_geojson.get("features", [])
     main_line = None
@@ -538,8 +676,19 @@ def build_route_and_stops(
         dz = simp[idx][3] - simp[idx - 1][3]
         cum_dists.append(cum_dists[-1] + math.hypot(dx, dz))
 
-    route_pts = [(simp[idx][2], y_out[idx], simp[idx][3], cum_dists[idx], is_bridge[idx]) for idx in range(n)]
-    print(f"[route {rel_id}] {len(coords_2d)} raw -> {n} pts, len={cum_dists[-1]/1000.0:.2f} km, bridge_pts={sum(is_bridge)}, elev=[{min(y_out):.1f}, {max(y_out):.1f}]m")
+    raw_hw: List[float] = []
+    for _, _, x, z in simp:
+        rw_hit = road_width_grid.nearest(x, z, 18.0)
+        hw = rw_hit[0] if rw_hit is not None else 7.2
+        raw_hw.append(max(4.4, min(10.5, hw)))
+    smooth_hw: List[float] = []
+    for idx in range(n):
+        lo = max(0, idx - 2)
+        hi = min(n, idx + 3)
+        smooth_hw.append(sum(raw_hw[lo:hi]) / (hi - lo))
+
+    route_pts = [(simp[idx][2], y_out[idx], simp[idx][3], cum_dists[idx], is_bridge[idx], smooth_hw[idx]) for idx in range(n)]
+    print(f"[route {rel_id}] {len(coords_2d)} raw -> {n} pts, len={cum_dists[-1]/1000.0:.2f} km, bridge_pts={sum(is_bridge)}, elev=[{min(y_out):.1f}, {max(y_out):.1f}]m, hw=[{min(smooth_hw):.1f}, {max(smooth_hw):.1f}]m")
 
     # Project directional stops onto this route
     ridx = RouteSpatialIndex([route_pts])
@@ -580,26 +729,44 @@ def build_route_and_stops(
     return route_pts, stops_out
 
 
-def collect_osm_bridge_segments(proj: Projection) -> List[Tuple[float, float, float, float]]:
-    """Pre-scan geojsonseq for bridge highway segments near route."""
-    segs: List[Tuple[float, float, float, float]] = []
+def collect_osm_road_hints(
+    proj: Projection,
+) -> Tuple[List[Tuple[float, float, float, float]], RoadWidthGrid]:
+    """Pre-scan geojsonseq for bridge highway segments and road widths/classes."""
+    bridge_segs: List[Tuple[float, float, float, float]] = []
+    width_segs: List[Tuple[float, float, float, float, float, int]] = []
     with open(OSM_GEOJSONSEQ, "r", encoding="utf-8") as f:
         for line in f:
             s = line.lstrip("\x1e").strip()
-            if not s or '"bridge"' not in s:
+            if not s or '"highway"' not in s:
                 continue
             ft = json.loads(s)
             g = ft.get("geometry", {})
             p = ft.get("properties", {})
-            if g.get("type") != "LineString" or p.get("highway") not in ROAD_CLASSES:
+            hw_tag = p.get("highway")
+            if g.get("type") != "LineString" or hw_tag not in ROAD_CLASSES:
                 continue
-            if str(p.get("bridge", "")).lower() in ("yes", "viaduct", "cantilever", "suspension"):
-                coords = g.get("coordinates", [])
-                for k in range(len(coords) - 1):
-                    x1, z1 = proj.to_xz(coords[k][0], coords[k][1])
-                    x2, z2 = proj.to_xz(coords[k + 1][0], coords[k + 1][1])
-                    segs.append((x1, z1, x2, z2))
-    return segs
+            if str(p.get("tunnel", "")).lower() == "yes":
+                continue
+            coords = g.get("coordinates", [])
+            if len(coords) < 2:
+                continue
+            rclass, half_w = ROAD_CLASSES[hw_tag]
+            raw_lanes = p.get("lanes")
+            if raw_lanes:
+                m = re.search(r"\d+", str(raw_lanes))
+                if m:
+                    lanes = max(1, min(8, int(m.group(0))))
+                    half_w = max(2.6, lanes * 1.75)
+            is_br = str(p.get("bridge", "")).lower() in ("yes", "viaduct", "cantilever", "suspension")
+            pts_xz = [proj.to_xz(float(c[0]), float(c[1])) for c in coords]
+            for k in range(len(pts_xz) - 1):
+                x1, z1 = pts_xz[k]
+                x2, z2 = pts_xz[k + 1]
+                width_segs.append((x1, z1, x2, z2, half_w, rclass))
+                if is_br:
+                    bridge_segs.append((x1, z1, x2, z2))
+    return bridge_segs, RoadWidthGrid(width_segs)
 
 
 def iter_polygons(geom: dict) -> Iterable[List[Tuple[float, float]]]:
@@ -631,9 +798,9 @@ def main() -> None:
             break
     proj = Projection(origin_lon, origin_lat)
 
-    bridge_segs = collect_osm_bridge_segments(proj)
-    route_fwd, stops_fwd = build_route_and_stops(route_geojson, dem, bridge_segs, proj, FWD_REL_ID)
-    route_rev, stops_rev = build_route_and_stops(route_geojson, dem, bridge_segs, proj, REV_REL_ID)
+    bridge_segs, road_width_grid = collect_osm_road_hints(proj)
+    route_fwd, stops_fwd = build_route_and_stops(route_geojson, dem, bridge_segs, road_width_grid, proj, FWD_REL_ID)
+    route_rev, stops_rev = build_route_and_stops(route_geojson, dem, bridge_segs, road_width_grid, proj, REV_REL_ID)
     ridx = RouteSpatialIndex([route_fwd, route_rev])
 
     # Accumulators
@@ -642,13 +809,14 @@ def main() -> None:
     side_roads: List[Tuple[float, float, float, float, float, float, float, int, int]] = []
     water_polys_xz: List[Tuple[List[Tuple[float, float]], float]] = []
     water_tris: List[Tuple[float, float, float, float, float, float, float]] = []
-    park_polys_xz: List[Tuple[List[Tuple[float, float]], int]] = []
+    park_polys_xz: List[Tuple[List[Tuple[float, float]], int, bool]] = []
     park_tris: List[Tuple[float, float, float, float, float, float, float, float, float, int]] = []
 
     raw_tl: List[Tuple[float, float, float, float, float]] = []
     raw_cw: List[Tuple[float, float, float, float]] = []
     trees: List[Tuple[float, float, float, float, int]] = []
     walls: List[Tuple[float, float, float, float, float, float, float]] = []
+    overpass_count = 0
 
     print("[pipeline] Streaming OSM geojsonseq...")
     with open(OSM_GEOJSONSEQ, "r", encoding="utf-8") as f:
@@ -661,12 +829,47 @@ def main() -> None:
             props = ft.get("properties", {})
             gt = geom.get("type")
 
-            # 1. Buildings (Polygon / MultiPolygon)
-            if "building" in props and gt in ("Polygon", "MultiPolygon"):
-                is_mosque = props.get("amenity") == "place_of_worship" or props.get("building") == "mosque"
+            # 1. Buildings & 3D building:part (Polygon / MultiPolygon)
+            has_building = "building" in props
+            has_bpart = "building:part" in props and ("height" in props or "building:levels" in props)
+            if (has_building or has_bpart) and gt in ("Polygon", "MultiPolygon"):
+                btype = str(props.get("building", "")).lower()
+                bpart = str(props.get("building:part", "")).lower()
+                amenity = str(props.get("amenity", "")).lower()
+                religion = str(props.get("religion", "")).lower()
+                name_norm = norm_tr(str(props.get("name") or ""))
+                profile = match_landmark_profile(name_norm)
+                profile_h = profile[0] if profile is not None else None
+                forced_kind = profile[1] if profile is not None else None
+
+                is_church = (
+                    btype == "church"
+                    or religion in ("christian", "jewish")
+                    or any(kw in name_norm for kw in ("kilise", "church", "sinagog", "synagogue", "katedral", "basilica"))
+                )
+                is_mosque = (not is_church) and (
+                    btype == "mosque"
+                    or bpart == "mosque"
+                    or religion == "muslim"
+                    or amenity == "place_of_worship"
+                    or "cami" in name_norm
+                    or forced_kind == 1
+                )
                 key = str(props.get("@id") or props.get("osm_id") or f"b_{len(poly_buildings)}")
-                height = parse_height(props, is_mosque, key)
-                max_r = 720.0 if height >= 40.0 else 320.0
+                height = parse_height(props, is_mosque, key, profile_h=profile_h)
+
+                if not has_building and has_bpart:
+                    raw_mh = props.get("min_height")
+                    min_h = 0.0
+                    if raw_mh is not None:
+                        m_mh = re.search(r"[-+]?\d+(?:\.\d+)?", str(raw_mh).replace(",", "."))
+                        if m_mh:
+                            min_h = float(m_mh.group(0))
+                    if min_h > 6.0 and height < 24.0:
+                        continue
+                    max_r = 650.0 if height >= 40.0 else 260.0
+                else:
+                    max_r = 720.0 if height >= 40.0 else 320.0
 
                 for ring_ll in iter_polygons(geom):
                     if len(ring_ll) < 3:
@@ -678,7 +881,8 @@ def main() -> None:
                     hit = ridx.nearest(cx, cz, max_r)
                     if hit is None:
                         continue
-                    if hit[0] < 8.8:
+                    local_hw = ridx.nearest_hw(cx, cz, 40.0)
+                    if hit[0] < max(6.2, local_hw + 1.2):
                         continue  # On 41AT asphalt
 
                     ring_xz = [proj.to_xz(lon, lat) for lon, lat in ring_ll]
@@ -687,8 +891,9 @@ def main() -> None:
                         continue
 
                     # Ensure no building vertex sits on the road centerline
-                    min_vx_dist = min((ridx.nearest(vx, vz, 12.0)[0] if ridx.nearest(vx, vz, 12.0) else 99.0) for vx, vz in ring_xz)
-                    if min_vx_dist < 7.8:
+                    vx_min_clear = max(5.5, local_hw + 0.5)
+                    min_vx_dist = min((ridx.nearest(vx, vz, 14.0)[0] if ridx.nearest(vx, vz, 14.0) else 99.0) for vx, vz in ring_xz)
+                    if min_vx_dist < vx_min_clear:
                         continue
 
                     tris = ear_clip_xz(ring_xz)
@@ -701,18 +906,37 @@ def main() -> None:
                     base_y = min(dem_ys)
                     radius = max(math.hypot(vx - cx, vz - cz) for vx, vz in ring_xz)
 
-                    if is_mosque:
+                    is_historic = (
+                        bool(props.get("historic"))
+                        or is_church
+                        or any(kw in name_norm for kw in ("sur", "kale", "kisla", "muze", "museum"))
+                    )
+                    is_tower_name = any(kw in name_norm for kw in ("tower", "plaza", "kule", "residence", "center", "signature"))
+                    is_concrete_override = (
+                        btype in ("hospital", "university", "school", "apartments", "residential") and not is_tower_name
+                    )
+                    is_commercial = (
+                        btype in ("commercial", "office", "retail", "mall", "hospital", "university", "school", "college", "public", "civic", "transportation")
+                        or bpart in ("commercial", "office", "retail", "hospital", "university")
+                        or amenity in ("hospital", "clinic", "university", "school", "college", "townhall", "police", "library", "public_building", "marketplace", "bank")
+                        or "shop" in props
+                        or "office" in props
+                    )
+
+                    if forced_kind is not None:
+                        kind = forced_kind
+                    elif is_mosque:
                         kind = 1
-                    elif height >= 42.0:
-                        kind = 2
-                    elif str(props.get("building", "")).lower() in ("commercial", "office", "retail", "mall", "hospital", "university"):
-                        kind = 3
-                    elif props.get("historic"):
+                    elif is_historic:
                         kind = 4
+                    elif height >= 42.0 and not is_concrete_override:
+                        kind = 2
+                    elif is_commercial:
+                        kind = 3
                     else:
                         kind = 0
 
-                    color_idx = int(det_range(key, "c", 0.0, 3.999)) if kind != 2 else int(det_range(key, "s", 0.0, 2.999))
+                    color_idx = parse_building_color(props, kind, key)
                     poly_buildings.append((cx, base_y, cz, radius, height, kind, color_idx, ring_xz, tris))
 
                     min_x = min(vx for vx, _ in ring_xz)
@@ -720,11 +944,11 @@ def main() -> None:
                     min_z = min(vz for _, vz in ring_xz)
                     max_z = max(vz for _, vz in ring_xz)
                     legacy_buildings.append(
-                        ("mosque" if is_mosque else "apartman", cx, base_y, cz, max(4.0, max_x - min_x), height, max(4.0, max_z - min_z), color_idx % 4)
+                        ("mosque" if kind == 1 else "apartman", cx, base_y, cz, max(4.0, max_x - min_x), height, max(4.0, max_z - min_z), color_idx % 4)
                     )
                 continue
 
-            # 2. Side Roads & Viaducts
+            # 2. Side Roads, Viaducts & Pedestrian Overpasses (Üst Geçitler)
             hw = props.get("highway")
             if hw in ROAD_CLASSES and gt == "LineString":
                 if str(props.get("tunnel", "")).lower() == "yes":
@@ -792,6 +1016,35 @@ def main() -> None:
                     side_roads.append((x1, y1, z1, x2, y2, z2, half_w, rclass, is_br))
                 continue
 
+            if hw in ("footway", "pedestrian", "steps", "path") and str(props.get("bridge", "")).lower() in ("yes", "viaduct") and gt == "LineString":
+                coords = geom.get("coordinates", [])
+                if len(coords) < 2:
+                    continue
+                pts_xz = [proj.to_xz(float(c[0]), float(c[1])) for c in coords]
+                pts_xz = simplify_line_xz(pts_xz, min_step=1.8)
+                if len(pts_xz) < 2:
+                    continue
+                mid_x, mid_z = pts_xz[len(pts_xz) // 2]
+                if ridx.nearest(mid_x, mid_z, 160.0) is None and ridx.nearest(pts_xz[0][0], pts_xz[0][1], 160.0) is None:
+                    continue
+                ys = []
+                for px, pz in pts_xz:
+                    dy = dem.sample(*proj.to_lonlat(px, pz))
+                    rh = ridx.nearest(px, pz, 22.0)
+                    if rh is not None:
+                        ys.append(max(dy + 5.6, rh[2] + 5.6))
+                    else:
+                        ys.append(dy + 5.4)
+                for k in range(len(pts_xz) - 1):
+                    x1, z1 = pts_xz[k]
+                    x2, z2 = pts_xz[k + 1]
+                    mx, mz = 0.5 * (x1 + x2), 0.5 * (z1 + z2)
+                    if ridx.nearest(mx, mz, 160.0) is None:
+                        continue
+                    side_roads.append((x1, ys[k], z1, x2, ys[k + 1], z2, 1.8, 3, 1))
+                    overpass_count += 1
+                continue
+
             # 3. Water (Halic Bay, Streams, Ponds)
             nat = props.get("natural")
             ww = props.get("waterway")
@@ -846,7 +1099,7 @@ def main() -> None:
                     tris = ear_clip_xz(ring_xz)
                     if not tris:
                         continue
-                    park_polys_xz.append((ring_xz, pkind))
+                    park_polys_xz.append((ring_xz, pkind, le == "pitch"))
                     ys = []
                     for vx, vz in ring_xz:
                         vy = dem.sample(*proj.to_lonlat(vx, vz)) + 0.06
@@ -876,11 +1129,32 @@ def main() -> None:
                     if hit is not None and hit[5] == 0:
                         raw_cw.append((hit[1], hit[2], hit[3], hit[4]))
                 elif nat == "tree":
-                    hit = ridx.nearest(px, pz, 90.0)
-                    if hit is not None and hit[0] > 9.5:
+                    hit = ridx.nearest(px, pz, 110.0)
+                    if hit is not None and hit[0] > ridx.nearest_hw(px, pz, 25.0) + 2.2:
                         ty = dem.sample(lon, lat)
                         h = 6.5 + (len(trees) % 5) * 1.1
                         trees.append((px, ty, pz, h, len(trees) % 3))
+
+            if nat == "tree_row" and gt == "LineString":
+                coords = geom.get("coordinates", [])
+                if len(coords) >= 2:
+                    pts_xz = [proj.to_xz(float(c[0]), float(c[1])) for c in coords]
+                    mid_x, mid_z = pts_xz[len(pts_xz) // 2]
+                    if ridx.nearest(mid_x, mid_z, 180.0) is not None or ridx.nearest(pts_xz[0][0], pts_xz[0][1], 180.0) is not None:
+                        for k in range(len(pts_xz) - 1):
+                            ax, az = pts_xz[k]
+                            bx, bz = pts_xz[k + 1]
+                            seg_len = math.hypot(bx - ax, bz - az)
+                            steps_tr = max(1, int(seg_len / 9.0))
+                            for st_i in range(steps_tr):
+                                t = st_i / steps_tr
+                                px = ax + t * (bx - ax)
+                                pz = az + t * (bz - az)
+                                hit = ridx.nearest(px, pz, 130.0)
+                                if hit is not None and hit[0] > ridx.nearest_hw(px, pz, 25.0) + 2.5:
+                                    ty = dem.sample(*proj.to_lonlat(px, pz))
+                                    h = 6.8 + (len(trees) % 4) * 1.1
+                                    trees.append((px, ty, pz, h, len(trees) % 2))
 
             if (props.get("historic") == "city_walls" or props.get("barrier") == "city_wall") and gt in ("LineString", "Polygon", "MultiPolygon"):
                 lines_ll: List[List[Tuple[float, float]]] = []
@@ -897,6 +1171,133 @@ def main() -> None:
                             y1 = dem.sample(*proj.to_lonlat(x1, z1))
                             y2 = dem.sample(*proj.to_lonlat(x2, z2))
                             walls.append((x1, y1, z1, x2, y2, z2, 11.5))
+
+    # Scatter trees inside park / forest / cemetery polygons near route (excluding sports pitches)
+    bld_grid: Dict[Tuple[int, int], List[Tuple[float, float, float]]] = {}
+    for b_cx, _, b_cz, b_rad, *_ in poly_buildings:
+        bld_grid.setdefault((int(math.floor(b_cx / 25.0)), int(math.floor(b_cz / 25.0))), []).append((b_cx, b_cz, b_rad))
+
+    tree_grid: Dict[Tuple[int, int], List[Tuple[float, float]]] = {}
+    for t_x, _, t_z, _, _ in trees:
+        tree_grid.setdefault((int(math.floor(t_x / 10.0)), int(math.floor(t_z / 10.0))), []).append((t_x, t_z))
+
+    park_trees_added = 0
+    max_park_trees = 3200
+    for ring_xz, pkind, is_pitch in park_polys_xz:
+        if is_pitch or park_trees_added >= max_park_trees:
+            continue
+        min_x = min(p[0] for p in ring_xz)
+        max_x = max(p[0] for p in ring_xz)
+        min_z = min(p[1] for p in ring_xz)
+        max_z = max(p[1] for p in ring_xz)
+        spacing = 14.0 if pkind in (1, 2) else 20.0
+        gx0 = math.floor(min_x / spacing) * spacing + 0.5 * spacing
+        gz0 = math.floor(min_z / spacing) * spacing + 0.5 * spacing
+        nx_p = max(1, int((max_x - gx0) / spacing) + 1)
+        nz_p = max(1, int((max_z - gz0) / spacing) + 1)
+        for ix_p in range(nx_p):
+            tx_base = gx0 + ix_p * spacing
+            for iz_p in range(nz_p):
+                if park_trees_added >= max_park_trees:
+                    break
+                tz_base = gz0 + iz_p * spacing
+                tkey = f"{int(tx_base)}_{int(tz_base)}"
+                tx = tx_base + det_range(tkey, "jx", -spacing * 0.25, spacing * 0.25)
+                tz = tz_base + det_range(tkey, "jz", -spacing * 0.25, spacing * 0.25)
+                if not point_in_poly_xz(tx, tz, ring_xz):
+                    continue
+                hit = ridx.nearest(tx, tz, 180.0)
+                if hit is None:
+                    continue
+                local_hw = ridx.nearest_hw(tx, tz, 30.0)
+                if hit[0] <= local_hw + 2.8:
+                    continue
+                # Building clearance check
+                bx_cell = int(math.floor(tx / 25.0))
+                bz_cell = int(math.floor(tz / 25.0))
+                near_bld = False
+                for bix in range(bx_cell - 1, bx_cell + 2):
+                    for biz in range(bz_cell - 1, bz_cell + 2):
+                        for b_cx, b_cz, b_rad in bld_grid.get((bix, biz), ()):
+                            if math.hypot(tx - b_cx, tz - b_cz) < b_rad + 2.5:
+                                near_bld = True
+                                break
+                        if near_bld:
+                            break
+                    if near_bld:
+                        break
+                if near_bld:
+                    continue
+                # Avoid overlapping existing OSM trees
+                tx_cell = int(math.floor(tx / 10.0))
+                tz_cell = int(math.floor(tz / 10.0))
+                near_tr = False
+                for tix in range(tx_cell - 1, tx_cell + 2):
+                    for tiz in range(tz_cell - 1, tz_cell + 2):
+                        for ex, ez in tree_grid.get((tix, tiz), ()):
+                            if (tx - ex) ** 2 + (tz - ez) ** 2 < 25.0:
+                                near_tr = True
+                                break
+                        if near_tr:
+                            break
+                    if near_tr:
+                        break
+                if near_tr:
+                    continue
+
+                ty = dem.sample(*proj.to_lonlat(tx, tz))
+                var = 2 if pkind == 2 else int(det_range(tkey, "tv", 0.0, 1.999))
+                h = det_range(tkey, "th", 7.2, 12.0) if pkind == 2 else det_range(tkey, "th", 6.2, 10.5)
+                trees.append((tx, ty, tz, h, var))
+                tree_grid.setdefault((tx_cell, tz_cell), []).append((tx, tz))
+                park_trees_added += 1
+
+    # Emit real HighwayGantries (GN) on major arterial/highway segments away from stops
+    all_stops_xz = [(s[0], s[2]) for s in stops_fwd] + [(s[0], s[2]) for s in stops_rev]
+    gantries: List[Tuple[float, float, float, float, int]] = []
+    next_gantry = 520.0
+    for i in range(len(route_fwd) - 1):
+        p0 = route_fwd[i]
+        p1 = route_fwd[i + 1]
+        if p0[4] or p1[4] or p0[3] < next_gantry:
+            continue
+        rw_hit = road_width_grid.nearest(p0[0], p0[2], 18.0)
+        if rw_hit is None or rw_hit[1] > 1:
+            continue
+        if any((p0[0] - sx) ** 2 + (p0[2] - sz) ** 2 < 45.0 * 45.0 for sx, sz in all_stops_xz):
+            continue
+        dx = p1[0] - p0[0]
+        dz = p1[2] - p0[2]
+        if math.hypot(dx, dz) < 0.5:
+            continue
+        yaw = math.degrees(math.atan2(dx, dz))
+        gantries.append((p0[0], p0[1], p0[2], yaw, len(gantries) % 2))
+        next_gantry = p0[3] + 800.0
+
+    # Emit real FlagPoles (FL) at civic / campus / memorial stops
+    flag_kws = (
+        "ataturk meydani",
+        "maslak",
+        "mecidiyekoy",
+        "edirnekapi",
+        "topkapi panorama",
+        "davutpasa kampusu",
+        "yildiz teknik",
+    )
+    flags: List[Tuple[float, float, float, float]] = []
+    for sx, sy, sz, _, rdist, name in stops_fwd + stops_rev:
+        n_norm = norm_tr(name)
+        if not any(kw in n_norm for kw in flag_kws):
+            continue
+        if any((sx - fx) ** 2 + (sz - fz) ** 2 < 90.0 * 90.0 for fx, _, fz, _ in flags):
+            continue
+        yaw_deg = ridx.nearest_yaw(sx, sz, 45.0)
+        yaw_rad = math.radians(yaw_deg)
+        fx_dir, fz_dir = math.sin(yaw_rad), math.cos(yaw_rad)
+        rx, rz = -fz_dir, fx_dir
+        local_hw = ridx.nearest_hw(sx, sz, 40.0)
+        off = local_hw + 4.2
+        flags.append((sx + rx * off, sy + 0.16, sz + rz * off, 12.5))
 
     # Deduplicate traffic lights & crosswalks and orient along nearest route direction
     raw_tl.sort(key=lambda t: t[3])
@@ -931,7 +1332,7 @@ def main() -> None:
     ]
     park_aabbs = [
         (min(p[0] for p in poly), max(p[0] for p in poly), min(p[1] for p in poly), max(p[1] for p in poly), poly)
-        for poly, _ in park_polys_xz
+        for poly, _, _ in park_polys_xz
     ]
 
     sroad_grid: Dict[Tuple[int, int], List[Tuple[float, float, float, float, float, float]]] = {}
@@ -1019,9 +1420,9 @@ def main() -> None:
     # Write all output .dat files
     print("[pipeline] Writing .dat files...")
     with open(DATA_DIR / "route3d.dat", "w", encoding="utf-8") as f:
-        f.write("# x y z is_bridge\n")
-        for x, y, z, _, is_br in route_fwd:
-            f.write(f"{x:.2f} {y:.2f} {z:.2f} {is_br}\n")
+        f.write("# x y z is_bridge half_width\n")
+        for x, y, z, _, is_br, hw in route_fwd:
+            f.write(f"{x:.2f} {y:.2f} {z:.2f} {is_br} {hw:.2f}\n")
 
     with open(DATA_DIR / "stops3d.dat", "w", encoding="utf-8") as f:
         f.write("# x|y|z|is_major|route_dist_m|name\n")
@@ -1029,9 +1430,9 @@ def main() -> None:
             f.write(f"{sx:.2f}|{sy:.2f}|{sz:.2f}|{is_major}|{rdist:.2f}|{name}\n")
 
     with open(DATA_DIR / "route3d_ytu_ayazaga.dat", "w", encoding="utf-8") as f:
-        f.write("# x y z is_bridge\n")
-        for x, y, z, _, is_br in route_rev:
-            f.write(f"{x:.2f} {y:.2f} {z:.2f} {is_br}\n")
+        f.write("# x y z is_bridge half_width\n")
+        for x, y, z, _, is_br, hw in route_rev:
+            f.write(f"{x:.2f} {y:.2f} {z:.2f} {is_br} {hw:.2f}\n")
 
     with open(DATA_DIR / "stops3d_ytu_ayazaga.dat", "w", encoding="utf-8") as f:
         f.write("# x|y|z|is_major|route_dist_m|name\n")
@@ -1073,7 +1474,7 @@ def main() -> None:
             f.write(f"{x1:.2f} {y1:.2f} {z1:.2f} {x2:.2f} {y2:.2f} {z2:.2f} {x3:.2f} {y3:.2f} {z3:.2f} {pk}\n")
 
     with open(DATA_DIR / "osm_props.dat", "w", encoding="utf-8") as f:
-        f.write("# TL x y z yaw_deg route_dist phase_offset | CW x y z yaw_deg | TR x y z h var | WL x1 y1 z1 x2 y2 z2 h\n")
+        f.write("# TL x y z yaw_deg route_dist phase_offset | CW x y z yaw_deg | TR x y z h var | WL x1 y1 z1 x2 y2 z2 h | GN x y z yaw_deg variant | FL x y z h\n")
         for x, y, z, yaw, rd, ph in tlights:
             f.write(f"TL {x:.2f} {y:.2f} {z:.2f} {yaw:.2f} {rd:.2f} {ph:.2f}\n")
         for x, y, z, yaw in crosswalks:
@@ -1082,6 +1483,10 @@ def main() -> None:
             f.write(f"TR {x:.2f} {y:.2f} {z:.2f} {h:.2f} {var}\n")
         for x1, y1, z1, x2, y2, z2, h in walls:
             f.write(f"WL {x1:.2f} {y1:.2f} {z1:.2f} {x2:.2f} {y2:.2f} {z2:.2f} {h:.2f}\n")
+        for x, y, z, yaw, var in gantries:
+            f.write(f"GN {x:.2f} {y:.2f} {z:.2f} {yaw:.2f} {var}\n")
+        for x, y, z, h in flags:
+            f.write(f"FL {x:.2f} {y:.2f} {z:.2f} {h:.2f}\n")
 
     dt = time.time() - t0
     print(f"[done in {dt:.1f}s]")
@@ -1092,12 +1497,12 @@ def main() -> None:
 
         ov_summary = apply_overrides_to_data_dir(DATA_DIR, overrides_path)
         print(f"[pipeline] Applied studio_overrides.json: {ov_summary}")
-    print(f"  poly_buildings: {len(poly_buildings)} (skyscrapers={sum(1 for b in poly_buildings if b[5]==2)}, mosques={sum(1 for b in poly_buildings if b[5]==1)})")
-    print(f"  side_roads:     {len(side_roads)} segments (bridges={sum(1 for r in side_roads if r[8]==1)})")
+    print(f"  poly_buildings: {len(poly_buildings)} (skyscrapers={sum(1 for b in poly_buildings if b[5]==2)}, mosques={sum(1 for b in poly_buildings if b[5]==1)}, comm={sum(1 for b in poly_buildings if b[5]==3)}, hist={sum(1 for b in poly_buildings if b[5]==4)})")
+    print(f"  side_roads:     {len(side_roads)} segments (bridges={sum(1 for r in side_roads if r[8]==1)}, foot_overpasses={overpass_count})")
     print(f"  terrain_grid:   {len(terrain_cells)} cells")
     print(f"  water_tris:     {len(water_tris)}")
     print(f"  park_tris:      {len(park_tris)}")
-    print(f"  osm_props:      TL={len(tlights)}, CW={len(crosswalks)}, TR={len(trees)}, WL={len(walls)}")
+    print(f"  osm_props:      TL={len(tlights)}, CW={len(crosswalks)}, TR={len(trees)} (park_added={park_trees_added}), WL={len(walls)}, GN={len(gantries)}, FL={len(flags)}")
 
 
 if __name__ == "__main__":
