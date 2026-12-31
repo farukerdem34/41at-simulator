@@ -1,0 +1,109 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Install system toolchain (clang & lld)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+
+      - name: Cache Blood v0.0.28 toolchain
+        id: cache-blood
+        uses: actions/cache@v4
+        with:
+          path: ~/.blood/toolchains/v0.0.28
+          key: blood-v0.0.28-linux-x64-6722f48ec0407017
+
+      - name: Install Blood v0.0.28 (linux-x64)
+        if: steps.cache-blood.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          URL="https://anoma.ly/release/blood/files/6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b/blood-0.0.28-linux-x86_64.tar.gz"
+          EXPECTED_SHA="6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
+          TMP_TAR="$(mktemp)"
+          curl -fsSL "$URL" -o "$TMP_TAR"
+          echo "$EXPECTED_SHA  $TMP_TAR" | sha256sum -c -
+          mkdir -p "$HOME/.blood/toolchains/v0.0.28"
+          tar -xzf "$TMP_TAR" -C "$HOME/.blood/toolchains/v0.0.28"
+          rm -f "$TMP_TAR"
+
+      - name: Add Blood to PATH
+        run: |
+          BLOOD_BIN="$(find "$HOME/.blood/toolchains/v0.0.28" -maxdepth 2 -type f -name blood | head -n 1)"
+          if [ -z "$BLOOD_BIN" ]; then
+            echo "blood binary not found under $HOME/.blood/toolchains/v0.0.28" >&2
+            exit 1
+          fi
+          echo "$(dirname "$BLOOD_BIN")" >> "$GITHUB_PATH"
+
+      - name: Check and test Blood simulation core
+        run: |
+          blood --version
+          blood check
+          blood test
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies and build
+        working-directory: web
+        env:
+          BLOOD_WASM_LD: /usr/bin/wasm-ld
+        run: |
+          npm ci
+          npm run build
+
+      - name: Verify dist output
+        run: |
+          test -f web/dist/index.html
+          test -f web/dist/at_sim.wasm
+          test -f web/dist/data/route3d.dat
+
+      - name: Setup Pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

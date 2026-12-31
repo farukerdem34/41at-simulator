@@ -14,6 +14,7 @@ const candidateLds = [
   process.env.BLOOD_WASM_LD,
   '/opt/homebrew/opt/lld/bin/wasm-ld',
   '/usr/local/opt/lld/bin/wasm-ld',
+  '/usr/bin/wasm-ld',
 ].filter(Boolean);
 
 const wasmLd = candidateLds.find((p) => fs.existsSync(p));
