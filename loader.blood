@@ -14,6 +14,8 @@ pub struct OsmPropSet {
     pub crosswalks: Vec<CrosswalkProp>
     pub trees: Vec<TreeProp>
     pub walls: Vec<HistoricWallSeg>
+    pub gantries: Vec<HighwayGantry>
+    pub flags: Vec<FlagPole>
 }
 
 pub fn parse_route_text(content: str) -> Vec<RoutePoint> fails { std.Malformed, std.Overflow } {
@@ -33,13 +35,27 @@ pub fn parse_route_text(content: str) -> Vec<RoutePoint> fails { std.Malformed, 
         let y = std.num.parse_f64(parts[1])?
         let z = std.num.parse_f64(parts[2])?
         let is_bridge = if parts.len() >= 4 { std.num.parse_i64(parts[3])? != 0 } else { false }
+        let half_width = if parts.len() >= 5 {
+            std.f64.clamp(std.num.parse_f64(parts[4])?, 2.0, 20.0)
+        } else {
+            7.2
+        }
         if pts.len() > 0 {
             let prev = pts[pts.len() - 1]
             let dx = x - prev.x
             let dz = z - prev.z
             cum += std.f64.sqrt(dx * dx + dz * dz)
         }
-        pts.push(RoutePoint { x: x, y: y, z: z, cum_dist: cum, rx: 1.0, rz: 0.0, is_bridge: is_bridge })
+        pts.push(RoutePoint {
+            x: x,
+            y: y,
+            z: z,
+            cum_dist: cum,
+            rx: 1.0,
+            rz: 0.0,
+            is_bridge: is_bridge,
+            half_width: half_width,
+        })
     }
 
     // Compute smooth averaged right-hand miter normals at every vertex so road ribbons join seamlessly
@@ -377,6 +393,8 @@ pub fn parse_osm_props_text(content: str, route: [RoutePoint]) -> OsmPropSet fai
     let crosswalks: Vec<CrosswalkProp> = []
     let trees: Vec<TreeProp> = []
     let walls: Vec<HistoricWallSeg> = []
+    let gantries: Vec<HighwayGantry> = []
+    let flags: Vec<FlagPole> = []
 
     let lines = content.lines()
     for i in 0..lines.len() {
@@ -485,6 +503,21 @@ pub fn parse_osm_props_text(content: str, route: [RoutePoint]) -> OsmPropSet fai
                 z2: std.num.parse_f64(parts[6])?,
                 height: std.num.parse_f64(parts[7])?,
             })
+        } else if tag == "GN" && parts.len() >= 6 {
+            gantries.push(HighwayGantry {
+                x: std.num.parse_f64(parts[1])?,
+                y: std.num.parse_f64(parts[2])?,
+                z: std.num.parse_f64(parts[3])?,
+                yaw_deg: std.num.parse_f64(parts[4])?,
+                variant: std.num.parse_i32(parts[5])?,
+            })
+        } else if tag == "FL" && parts.len() >= 5 {
+            flags.push(FlagPole {
+                x: std.num.parse_f64(parts[1])?,
+                y: std.num.parse_f64(parts[2])?,
+                z: std.num.parse_f64(parts[3])?,
+                height: std.num.parse_f64(parts[4])?,
+            })
         }
     }
 
@@ -493,6 +526,8 @@ pub fn parse_osm_props_text(content: str, route: [RoutePoint]) -> OsmPropSet fai
         crosswalks: crosswalks,
         trees: trees,
         walls: walls,
+        gantries: gantries,
+        flags: flags,
     }
 }
 
@@ -542,7 +577,7 @@ pub fn load_world_data_for_direction(direction: i32) -> WorldData needs { std.sy
     let props: OsmPropSet = if std.sys.Fs.exists("data/osm_props.dat")? {
         parse_osm_props_text(std.sys.Fs.read_text("data/osm_props.dat")?, route)?
     } else {
-        OsmPropSet { tlights: [], crosswalks: [], trees: [], walls: [] }
+        OsmPropSet { tlights: [], crosswalks: [], trees: [], walls: [], gantries: [], flags: [] }
     }
 
     let total_len: f64 = if route.len() > 0 { route[route.len() - 1].cum_dist } else { 0.0 }
@@ -566,6 +601,8 @@ pub fn load_world_data_for_direction(direction: i32) -> WorldData needs { std.sy
         osm_crosswalks: props.crosswalks,
         osm_trees: props.trees,
         osm_walls: props.walls,
+        osm_gantries: props.gantries,
+        osm_flags: props.flags,
     }
 }
 

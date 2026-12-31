@@ -9,6 +9,7 @@ pub struct RoutePoint {
     pub rx: f64
     pub rz: f64
     pub is_bridge: bool
+    pub half_width: f64
 }
 
 pub struct Stop {
@@ -255,4 +256,6 @@ pub struct WorldData {
     pub osm_crosswalks: Vec<CrosswalkProp>
     pub osm_trees: Vec<TreeProp>
     pub osm_walls: Vec<HistoricWallSeg>
+    pub osm_gantries: Vec<HighwayGantry>
+    pub osm_flags: Vec<FlagPole>
 }

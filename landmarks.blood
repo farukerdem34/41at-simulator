@@ -197,11 +197,29 @@ pub fn generate_real_landmarks(world: WorldData) -> LandmarkSet {
     let skyscrapers = if world.poly_buildings.len() > 0 { [] } else { base.skyscrapers }
     let waters = if world.water_tris.len() > 0 { [] } else { base.waters }
     let walls = if world.osm_walls.len() > 0 { [] } else { base.walls }
+    let gantries: Vec<HighwayGantry> = if world.osm_gantries.len() > 0 {
+        let out_g: Vec<HighwayGantry> = []
+        for i in 0..world.osm_gantries.len() {
+            out_g.push(world.osm_gantries[i])
+        }
+        out_g
+    } else {
+        base.gantries
+    }
+    let flags: Vec<FlagPole> = if world.osm_flags.len() > 0 {
+        let out_f: Vec<FlagPole> = []
+        for i in 0..world.osm_flags.len() {
+            out_f.push(world.osm_flags[i])
+        }
+        out_f
+    } else {
+        base.flags
+    }
     LandmarkSet {
         skyscrapers: skyscrapers,
         waters: waters,
-        gantries: base.gantries,
-        flags: base.flags,
+        gantries: gantries,
+        flags: flags,
         walls: walls,
     }
 }

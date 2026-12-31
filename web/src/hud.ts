@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type FrameState, ROUTE_DIRECTIONS, type StaticWorldBuffers, TRAFFIC_STRIDE } from './wasm/bridge.ts';
+import { type FrameState, ROUTE_DIRECTIONS, ROUTE_STRIDE, type StaticWorldBuffers, TRAFFIC_STRIDE } from './wasm/bridge.ts';
 
 const HUD_W = 1280;
 const HUD_H = 720;
@@ -329,7 +329,7 @@ export class RetroHudRenderer {
     };
     const inBox = (x: number, y: number): boolean => x >= 22 && x <= 150 && y >= 570 && y <= 698;
 
-    const nPts = world.route.length / 7;
+    const nPts = world.route.length / ROUTE_STRIDE;
     if (nPts > 1) {
       const nSegs = nPts - 1;
       const lo = Math.max(0, state.segIdx - 14);
@@ -338,8 +338,8 @@ export class RetroHudRenderer {
       ctx.lineWidth = 2;
       ctx.beginPath();
       for (let i = lo; i < hi; i++) {
-        const [x1, y1] = proj(world.route[i * 7], world.route[i * 7 + 2]);
-        const [x2, y2] = proj(world.route[(i + 1) * 7], world.route[(i + 1) * 7 + 2]);
+        const [x1, y1] = proj(world.route[i * ROUTE_STRIDE], world.route[i * ROUTE_STRIDE + 2]);
+        const [x2, y2] = proj(world.route[(i + 1) * ROUTE_STRIDE], world.route[(i + 1) * ROUTE_STRIDE + 2]);
         if (inBox(x1, y1) && inBox(x2, y2)) {
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);

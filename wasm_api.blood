@@ -19,6 +19,8 @@ pub struct SimBuilder {
     pub osm_crosswalks: Vec<CrosswalkProp>
     pub osm_trees: Vec<TreeProp>
     pub osm_walls: Vec<HistoricWallSeg>
+    pub osm_gantries: Vec<HighwayGantry>
+    pub osm_flags: Vec<FlagPole>
 }
 
 pub struct SimApp {
@@ -98,6 +100,8 @@ pub fn sim_builder_new() -> u64 {
         osm_crosswalks: [],
         osm_trees: [],
         osm_walls: [],
+        osm_gantries: [],
+        osm_flags: [],
     }
     match std.hot.try_box_new(move b) {
         .Ok(h) => h,
@@ -191,6 +195,8 @@ pub fn sim_builder_load_file(handle: u64, kind: i32, data: [u8]) -> i32 {
                 b.osm_crosswalks = props.crosswalks
                 b.osm_trees = props.trees
                 b.osm_walls = props.walls
+                b.osm_gantries = props.gantries
+                b.osm_flags = props.flags
                 0
             },
             _ => -4,
@@ -235,6 +241,8 @@ pub fn sim_builder_finalize(handle: u64) -> u64 {
         osm_crosswalks: b.osm_crosswalks,
         osm_trees: b.osm_trees,
         osm_walls: b.osm_walls,
+        osm_gantries: b.osm_gantries,
+        osm_flags: b.osm_flags,
     }
 
     let bus = make_initial_bus(world.route)
@@ -312,6 +320,53 @@ pub fn sim_destroy(handle: u64) {
     if handle != 0 {
         let _ok = std.hot.try_box_drop<SimApp>(handle)
     }
+}
+
+@export("sim_teleport_to_route_dist")
+pub fn sim_teleport_to_route_dist(handle: u64, route_dist: f64) -> i32 {
+    if handle == 0 {
+        return -1
+    }
+    let res = std.hot.try_with_box_mut(handle, |mut app: SimApp| -> i32 {
+        if app.world.route.len() < 2 {
+            return -1
+        }
+        let clamped = std.f64.clamp(route_dist, 0.0, app.world.total_length)
+        let pose = sample_route_at_dist(app.world.route, clamped, 0)
+        let yaw = std.f64.atan2(pose.fx, pose.fz)
+        let rx = -std.f64.cos(yaw)
+        let rz = std.f64.sin(yaw)
+
+        let bus = make_bus_state(pose.x + rx * 2.4, pose.y, pose.z + rz * 2.4, yaw)
+        let sample = sample_route_pose(app.world.route, bus.x, bus.z, bus.yaw, pose.seg_idx)
+        bus.y = sample.y
+        bus.pitch = sample.pitch
+        bus.slope_pct = sample.slope_pct
+        bus.seg_idx = sample.seg_idx
+        bus.route_dist = sample.route_dist
+        app.bus = bus
+
+        let next_idx: u64 = app.world.stops.len()
+        for i in 0..app.world.stops.len() {
+            if app.world.stops[i].route_dist >= clamped - 15.0 {
+                next_idx = i
+                break
+            }
+        }
+        app.trip.next_stop_idx = next_idx
+        app.trip.boarding = false
+        app.trip.in_stop_bay = false
+        app.trip.can_open_doors = false
+        app.trip.boarding_ready_to_close = false
+        app.trip.trip_finished = next_idx >= app.world.stops.len()
+        app.trip.notice_kind = 0
+        app.trip.notice_timer = 0.0
+
+        clear_traffic_near_bus(mut app.traffic_cars, app.world.route, app.world.total_length, app.bus, app.parked_cars)
+        update_camera(mut app.cam, app.bus, 0.0, 0.0, false, 0.0, 0.016)
+        0
+    })
+    res ?? -1
 }
 
 fn has_bit(mask: u32, bit: u32) -> bool {
@@ -591,7 +646,7 @@ pub fn sim_get_f32_len(handle: u64, section: i32) -> u32 {
     }
     let res = std.hot.try_with_box(handle, |app: SimApp| -> u32 {
         match section {
-            0 => (app.world.route.len() * 7).to_u32(),
+            0 => (app.world.route.len() * 8).to_u32(),
             1 => (app.world.stops.len() * 5).to_u32(),
             2 => (app.world.terrain.len() * 9).to_u32(),
             3 => (app.world.poly_buildings.len() * 11).to_u32(),
@@ -641,7 +696,7 @@ pub fn sim_copy_f32(handle: u64, section: i32, mut out: [f32]) -> u32 {
         match section {
             0 => {
                 for i in 0..app.world.route.len() {
-                    if k + 7 > cap { break }
+                    if k + 8 > cap { break }
                     let p = app.world.route[i]
                     out[k] = p.x.to_f32()
                     out[k + 1] = p.y.to_f32()
@@ -650,7 +705,8 @@ pub fn sim_copy_f32(handle: u64, section: i32, mut out: [f32]) -> u32 {
                     out[k + 4] = p.rx.to_f32()
                     out[k + 5] = p.rz.to_f32()
                     out[k + 6] = if p.is_bridge { 1.0 } else { 0.0 }
-                    k += 7
+                    out[k + 7] = p.half_width.to_f32()
+                    k += 8
                 }
             },
             1 => {

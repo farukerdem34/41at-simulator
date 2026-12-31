@@ -1,10 +1,13 @@
 namespace at_sim
 
 test "parse route sample" {
-    let sample = "# x y z\n0.00 114.00 0.00\n0.00 114.50 10.00\n10.00 115.00 10.00\n"
+    let sample = "# x y z\n0.00 114.00 0.00\n0.00 114.50 10.00 1\n10.00 115.00 10.00 0 8.25\n"
     let pts = parse_route_text(sample)?
     assert pts.len() == 3
     assert pts[0].y > 113.9
+    assert pts[0].half_width > 7.1 && pts[0].half_width < 7.3
+    assert pts[1].is_bridge
+    assert pts[2].half_width > 8.2 && pts[2].half_width < 8.3
     assert pts[1].cum_dist > 9.9 && pts[1].cum_dist < 10.1
     // Corner vertex 1 has smooth unit miter normal (~45 deg)
     let mlen = std.f64.sqrt(pts[1].rx * pts[1].rx + pts[1].rz * pts[1].rz)
@@ -601,15 +604,16 @@ test "wasm bridge builder, step, and buffer exports" {
     let ah = sim_builder_finalize(bh)
     assert ah != 0
 
-    // Route has 2 pts -> 14 floats; stops has 2 -> 10 floats
-    assert sim_get_f32_len(ah, 0) == 14
+    // Route has 2 pts -> 16 floats (stride 8); stops has 2 -> 10 floats
+    assert sim_get_f32_len(ah, 0) == 16
     assert sim_get_f32_len(ah, 1) == 10
     assert sim_get_u8_len(ah, 0) > 0
 
     let zero_f32: f32 = 0.0
-    let route_buf: Vec<f32> = Vec.filled(14, zero_f32)
-    assert sim_copy_f32(ah, 0, mut route_buf.items.slice_mut(0, 14)) == 14
-    assert route_buf[10] > 299.0
+    let route_buf: Vec<f32> = Vec.filled(16, zero_f32)
+    assert sim_copy_f32(ah, 0, mut route_buf.items.slice_mut(0, 16)) == 16
+    assert route_buf[11] > 299.0
+    assert route_buf[15] > 7.1 && route_buf[15] < 7.3
 
     let out: Vec<f32> = Vec.filled(76, zero_f32)
     let z0: f32 = 0.0
@@ -730,6 +734,7 @@ test "wasm door sound plays on open only" {
     sim_destroy(ah)
 }
 
+<<<<<<< HEAD
 
 test "npc vehicle OBB dimensions match three.js mesh scales" {
     assert vehicle_half_w(0) > 0.91 && vehicle_half_w(0) < 0.94
@@ -1153,4 +1158,33 @@ test "1000-tick multi-vehicle curved route stress test stays finite and deadlock
             assert !col.hit || col.depth <= 0.50
         }
     }
+}
+
+test "parse osm_props GN/FL landmarks and sim_teleport_to_route_dist" {
+    let bh = sim_builder_new()
+    assert bh != 0
+
+    let route_txt = "0.0 100.0 0.0 0 6.5\n0.0 100.0 300.0 0 7.0\n"
+    let stops_txt = "-8.5|100.0|40.0|1|40.0|Ayazağa\n-8.5|100.0|240.0|1|240.0|Davutpaşa YTÜ\n"
+    let props_txt = "GN 0.0 100.0 120.0 0.0 1\nFL 12.0 100.0 40.0 14.0\n"
+    assert sim_builder_load_file(bh, 0, std.bytes.of_str(route_txt)) == 0
+    assert sim_builder_load_file(bh, 1, std.bytes.of_str(stops_txt)) == 0
+    assert sim_builder_load_file(bh, 9, std.bytes.of_str(props_txt)) == 0
+
+    let ah = sim_builder_finalize(bh)
+    assert ah != 0
+
+    // Custom GN and FL from osm_props replace procedural landmarks
+    assert sim_get_f32_len(ah, 18) == 5
+    assert sim_get_f32_len(ah, 19) == 4
+
+    assert sim_teleport_to_route_dist(ah, 180.0) == 0
+    let zero_f32: f32 = 0.0
+    let out: Vec<f32> = Vec.filled(76, zero_f32)
+    assert sim_step(ah, 0.016, 0, 0, 0.0, 0.0, mut out.items.slice_mut(0, 76)) == 76
+    assert out[17] > 175.0 && out[17] < 185.0
+    // Next stop index should advance past stop 0 (40m) to stop 1 (240m)
+    assert out[35] > 0.5 && out[35] < 1.5
+
+    sim_destroy(ah)
 }

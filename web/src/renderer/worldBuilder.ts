@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { FrameState, StaticWorldBuffers } from '../wasm/bridge.ts';
+import { type FrameState, ROUTE_STRIDE, type StaticWorldBuffers } from '../wasm/bridge.ts';
 
 class GeometryBuilder {
   private readonly pos: number[] = [];
@@ -830,7 +830,7 @@ function buildWaterGeometry(water: Float32Array): THREE.BufferGeometry | null {
 }
 
 function buildMainRoadGeometry(route: Float32Array): THREE.BufferGeometry | null {
-  const n = route.length / 7;
+  const n = route.length / ROUTE_STRIDE;
   if (n < 2) return null;
   const gb = new GeometryBuilder();
 
@@ -872,15 +872,11 @@ function buildMainRoadGeometry(route: Float32Array): THREE.BufferGeometry | null
     );
   };
 
-  const hw = 7.2;
-  const laneMid = hw * 0.5;
-  const dLo = laneMid - 0.11;
-  const dHi = laneMid + 0.11;
   const ay = 0.02;
 
   for (let i = 0; i < n - 1; i++) {
-    const a = i * 7;
-    const b = (i + 1) * 7;
+    const a = i * ROUTE_STRIDE;
+    const b = (i + 1) * ROUTE_STRIDE;
     const x1 = route[a];
     const y1 = route[a + 1];
     const z1 = route[a + 2];
@@ -888,6 +884,7 @@ function buildMainRoadGeometry(route: Float32Array): THREE.BufferGeometry | null
     const rx1 = route[a + 4];
     const rz1 = route[a + 5];
     const br1 = route[a + 6] > 0.5;
+    const hw1 = route[a + 7] > 0.5 ? route[a + 7] : 7.2;
 
     const x2 = route[b];
     const y2 = route[b + 1];
@@ -895,6 +892,11 @@ function buildMainRoadGeometry(route: Float32Array): THREE.BufferGeometry | null
     const rx2 = route[b + 4];
     const rz2 = route[b + 5];
     const br2 = route[b + 6] > 0.5;
+    const hw2 = route[b + 7] > 0.5 ? route[b + 7] : 7.2;
+    const hw = 0.5 * (hw1 + hw2);
+    const laneMid = hw * 0.5;
+    const dLo = laneMid - 0.11;
+    const dHi = laneMid + 0.11;
 
     const drawDash = Math.floor(cum1 / 8.0) % 2 === 0;
     const ar = 56;
@@ -1360,7 +1362,7 @@ function buildBoxBuildingsGeometry(blds: Float32Array): THREE.BufferGeometry | n
 
 function buildStopsGeometry(stops: Float32Array, route: Float32Array): THREE.BufferGeometry | null {
   const gb = new GeometryBuilder();
-  const nPts = route.length / 7;
+  const nPts = route.length / ROUTE_STRIDE;
   for (let i = 0; i < stops.length; i += 5) {
     const sx = stops[i];
     const sy = stops[i + 1];
@@ -1371,11 +1373,11 @@ function buildStopsGeometry(stops: Float32Array, route: Float32Array): THREE.Buf
     // Find route yaw near rdist
     let yaw = 0;
     for (let j = 0; j < nPts - 1; j++) {
-      const d0 = route[j * 7 + 3];
-      const d1 = route[(j + 1) * 7 + 3];
+      const d0 = route[j * ROUTE_STRIDE + 3];
+      const d1 = route[(j + 1) * ROUTE_STRIDE + 3];
       if (rdist <= d1 || j === nPts - 2) {
-        const dx = route[(j + 1) * 7] - route[j * 7];
-        const dz = route[(j + 1) * 7 + 2] - route[j * 7 + 2];
+        const dx = route[(j + 1) * ROUTE_STRIDE] - route[j * ROUTE_STRIDE];
+        const dz = route[(j + 1) * ROUTE_STRIDE + 2] - route[j * ROUTE_STRIDE + 2];
         yaw = Math.atan2(dx, dz);
         break;
       }

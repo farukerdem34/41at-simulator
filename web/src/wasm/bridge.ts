@@ -145,6 +145,7 @@ export interface StaticWorldBuffers {
   weatherLabel: string;
 }
 
+export const ROUTE_STRIDE = 8;
 export const TRAFFIC_STRIDE = 12;
 
 export const AUDIO_BIT = {
@@ -167,6 +168,7 @@ interface BloodWasmExports {
   sim_builder_load_file: (handle: bigint, kind: number, ptr: number, len: number) => number;
   sim_builder_finalize: (handle: bigint) => bigint;
   sim_destroy: (handle: bigint) => void;
+  sim_teleport_to_route_dist: (handle: bigint, routeDist: number) => number;
   sim_step: (
     handle: bigint,
     dt: number,
@@ -310,6 +312,55 @@ export class WasmSimBridge {
 
     onProgress?.(1.0, 'Hazır!');
     return new WasmSimBridge(exports, appHandle, direction);
+  }
+
+  static async createFromBuffers(
+    direction: RouteDirection,
+    files: Map<number, Uint8Array>,
+    onProgress?: (pct: number, msg: string) => void,
+  ): Promise<WasmSimBridge> {
+    onProgress?.(0.1, 'WebAssembly modülü hazırlanıyor...');
+    const wasmModule = await loadWasmModule();
+    const instance = await WebAssembly.instantiate(wasmModule, {});
+    const exports = instance.exports as unknown as BloodWasmExports;
+    exports.__wasm_call_ctors?.();
+
+    const builderHandle = exports.sim_builder_new();
+    if (builderHandle === 0n) {
+      throw new Error('sim_builder_new başarısız oldu');
+    }
+
+    const sortedKinds = Array.from(files.keys()).sort((a, b) => a - b);
+    for (let i = 0; i < sortedKinds.length; i++) {
+      const kind = sortedKinds[i];
+      const bytes = files.get(kind);
+      if (!bytes) continue;
+      onProgress?.(0.2 + (i / Math.max(1, sortedKinds.length)) * 0.65, `WASM ayrıştırıyor (katman ${kind})...`);
+      const ptr = allocAndCopyBytes(exports, bytes);
+      try {
+        const code = exports.sim_builder_load_file(builderHandle, kind, ptr, bytes.length);
+        if (code !== 0) {
+          throw new Error(`Tampon ayrıştırma hatası (kind ${kind}, kod ${code})`);
+        }
+      } finally {
+        exports.blood_free(ptr, bytes.length);
+      }
+    }
+
+    onProgress?.(0.92, 'Simülasyon dünyası başlatılıyor...');
+    const appHandle = exports.sim_builder_finalize(builderHandle);
+    if (appHandle === 0n) {
+      throw new Error('sim_builder_finalize başarısız oldu');
+    }
+    onProgress?.(1.0, 'Hazır!');
+    return new WasmSimBridge(exports, appHandle, direction);
+  }
+
+  teleportToRouteDist(routeDist: number): void {
+    const code = this.exports.sim_teleport_to_route_dist(this.appHandle, routeDist);
+    if (code !== 0) {
+      throw new Error(`sim_teleport_to_route_dist başarısız oldu (kod ${code})`);
+    }
   }
 
   private alloc(byteLen: number, align = 16): number {

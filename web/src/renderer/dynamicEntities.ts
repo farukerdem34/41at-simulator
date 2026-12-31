@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type FrameState, type StaticWorldBuffers, TRAFFIC_STRIDE } from '../wasm/bridge.ts';
+import { type FrameState, ROUTE_STRIDE, type StaticWorldBuffers, TRAFFIC_STRIDE } from '../wasm/bridge.ts';
 
 interface VehicleMesh {
   group: THREE.Group;
@@ -470,13 +470,13 @@ function sampleRoutePoseAtDist(
   route: Float32Array,
   dist: number,
 ): { x: number; y: number; z: number; fx: number; fz: number; pitchRad: number } {
-  const nPts = route.length / 7;
+  const nPts = route.length / ROUTE_STRIDE;
   if (nPts < 2) {
     return { x: 0, y: 100, z: 0, fx: 0, fz: 1, pitchRad: 0 };
   }
   for (let i = 0; i < nPts - 1; i++) {
-    const a = i * 7;
-    const b = (i + 1) * 7;
+    const a = i * ROUTE_STRIDE;
+    const b = (i + 1) * ROUTE_STRIDE;
     const d0 = route[a + 3];
     const d1 = route[b + 3];
     if (dist <= d1 || i === nPts - 2) {
