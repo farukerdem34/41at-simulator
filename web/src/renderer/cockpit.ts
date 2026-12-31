@@ -480,7 +480,7 @@ export class BusRigRenderer {
       this.cockpitGroup.position.set(posX, posY, posZ);
       this.cockpitGroup.rotation.set(-state.busPitch, state.busYaw, -state.busRoll);
 
-      this.steerWheelGroup.rotation.z = (state.steerWheelDeg * Math.PI) / 180;
+      this.steerWheelGroup.rotation.z = (-state.steerWheelDeg * Math.PI) / 180;
       const sweep = 0.5 - 0.5 * Math.cos(state.wiperPhase);
       const wAng = -0.25 + sweep * 1.45;
       this.leftWiperGroup.rotation.z = wAng;
