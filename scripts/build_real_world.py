@@ -1085,6 +1085,13 @@ def main() -> None:
 
     dt = time.time() - t0
     print(f"[done in {dt:.1f}s]")
+
+    overrides_path = DATA_DIR / "studio_overrides.json"
+    if overrides_path.exists():
+        from studio_overrides import apply_overrides_to_data_dir
+
+        ov_summary = apply_overrides_to_data_dir(DATA_DIR, overrides_path)
+        print(f"[pipeline] Applied studio_overrides.json: {ov_summary}")
     print(f"  poly_buildings: {len(poly_buildings)} (skyscrapers={sum(1 for b in poly_buildings if b[5]==2)}, mosques={sum(1 for b in poly_buildings if b[5]==1)})")
     print(f"  side_roads:     {len(side_roads)} segments (bridges={sum(1 for r in side_roads if r[8]==1)})")
     print(f"  terrain_grid:   {len(terrain_cells)} cells")
