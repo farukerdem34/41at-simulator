@@ -519,6 +519,10 @@ export class WasmSimBridge {
     return this.readSectionF32(102);
   }
 
+  readTrafficLightPhases(): Float32Array {
+    return this.readSectionF32(103);
+  }
+
   destroy(): void {
     this.free(this.framePtr, this.frameByteLen);
     if (this.dynScratchPtr !== 0) {

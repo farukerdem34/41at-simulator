@@ -266,6 +266,29 @@ test "city props generation and traffic light phase cycle" {
         assert traffic_light_phase(tl, 5.0) == 0
         assert traffic_light_phase(tl, 15.0) == 1
         assert traffic_light_phase(tl, 20.0) == 2
+
+        // Verify full 6-phase controller & all-red clearance intervals
+        assert traffic_light_full_phase(tl, 5.0) == 0
+        assert traffic_light_full_phase(tl, 15.0) == 1
+        assert traffic_light_full_phase(tl, 17.5) == 2
+        assert traffic_light_full_phase(tl, 22.0) == 3
+        assert traffic_light_full_phase(tl, 30.5) == 4
+        assert traffic_light_full_phase(tl, 33.0) == 5
+
+        // Cross street is red during main green/yellow and all-red clearance, green during phase 3
+        assert traffic_light_cross_phase(tl, 5.0) == 2
+        assert traffic_light_cross_phase(tl, 17.5) == 2
+        assert traffic_light_cross_phase(tl, 22.0) == 0
+        assert traffic_light_cross_phase(tl, 30.5) == 1
+        assert traffic_light_cross_phase(tl, 33.0) == 2
+
+        // Mutual exclusion invariant across entire 34s cycle
+        for s_i in 0..68 {
+            let t = s_i.to_f64() * 0.5
+            let mp = traffic_light_phase(tl, t)
+            let cp = traffic_light_cross_phase(tl, t)
+            assert !(mp != 2 && cp != 2)
+        }
     }
 }
 

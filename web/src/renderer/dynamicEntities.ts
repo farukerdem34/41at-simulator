@@ -267,11 +267,12 @@ export class DynamicEntitiesManager {
     traffic: Float32Array,
     peds: Float32Array,
     rain: Float32Array,
+    tlightPhases: Float32Array,
   ): void {
-    // 1. Traffic lights phase
-    for (const tl of this.tlightList) {
-      const cyc = (state.simTime + tl.phaseOffset) % 24.0;
-      const phase = cyc < 14.0 ? 0 : cyc < 17.0 ? 1 : 2;
+    // 1. Traffic lights phase (single source of truth from Blood WASM)
+    for (let i = 0; i < this.tlightList.length; i++) {
+      const tl = this.tlightList[i];
+      const phase = i < tlightPhases.length ? Math.round(tlightPhases[i]) : 0;
       tl.redMat.color.setHex(phase === 2 ? 0xff2d28 : 0x441616);
       tl.yelMat.color.setHex(phase === 1 ? 0xffc319 : 0x443412);
       tl.grnMat.color.setHex(phase === 0 ? 0x2de85f : 0x143e20);

@@ -216,10 +216,11 @@ function applyCameraAndRender(
   const traffic = bridge.readTraffic();
   const peds = bridge.readPedestrians();
   const rain = bridge.readRainDrops();
+  const tlightPhases = bridge.readTrafficLightPhases();
 
   worldMgr.update(state, scene);
   busRig.update(state);
-  dynMgr.update(scene, state, traffic, peds, rain);
+  dynMgr.update(scene, state, traffic, peds, rain, tlightPhases);
 
   post.render(renderer, scene, camera);
   hud.render(state, staticWorld, traffic);

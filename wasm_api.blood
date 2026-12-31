@@ -587,6 +587,7 @@ pub fn sim_get_f32_len(handle: u64, section: i32) -> u32 {
             100 => (app.traffic_cars.len() * 8).to_u32(),
             101 => (app.pedestrians.len() * 7).to_u32(),
             102 => (app.rain_drops.len() * 4).to_u32(),
+            103 => app.tlights.len().to_u32(),
             _ => 0,
         }
     })
@@ -915,6 +916,14 @@ pub fn sim_copy_f32(handle: u64, section: i32, mut out: [f32]) -> u32 {
                     out[k + 2] = d.z.to_f32()
                     out[k + 3] = d.length.to_f32()
                     k += 4
+                }
+            },
+            103 => {
+                for i in 0..app.tlights.len() {
+                    if k + 1 > cap { break }
+                    let ph = traffic_light_phase(app.tlights[i], app.sim_time)
+                    out[k] = ph.to_f32()
+                    k += 1
                 }
             },
             _ => (),
