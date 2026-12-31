@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { type FrameState, ROUTE_STRIDE, type StaticWorldBuffers, TRAFFIC_STRIDE } from '../wasm/bridge.ts';
+import { computeBeamIntensity, createGlowTexture, createHeadlightRig, type HeadlightRig } from './lightEffects.ts';
 
 interface VehicleMesh {
   group: THREE.Group;
@@ -11,6 +12,9 @@ interface VehicleMesh {
   frontLeftWheel: THREE.Mesh;
   frontRightWheel: THREE.Mesh;
   taxiTop: THREE.Mesh;
+  headRig: HeadlightRig;
+  tailGlowMat: THREE.SpriteMaterial;
+  tailGlows: THREE.Sprite[];
 }
 
 interface PedMesh {
@@ -151,6 +155,8 @@ export class DynamicEntitiesManager {
         } else {
           mats.add(obj.material);
         }
+      } else if (obj instanceof THREE.Sprite) {
+        mats.add(obj.material);
       }
     });
     for (const g of geos) g.dispose();
@@ -221,6 +227,38 @@ export class DynamicEntitiesManager {
       rbRear.position.set(-0.86, 0.72, -2.11);
       group.add(lbFront, lbRear, rbFront, rbRear);
 
+      const headRig = createHeadlightRig({
+        singlePool: true,
+        lensGlow: true,
+        lampSpacing: 0.62,
+        lightY: 0.68,
+        poolStart: 2.15,
+        poolLength: 20,
+        poolWidth: 4.2,
+        poolY: 0.07,
+        color: 0xfff4cc,
+      });
+      group.add(headRig.group);
+
+      const tailGlowMat = new THREE.SpriteMaterial({
+        map: createGlowTexture(),
+        color: 0xb01812,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      const tailGlows: THREE.Sprite[] = [];
+      for (const lx of [-0.62, 0.62]) {
+        const s = new THREE.Sprite(tailGlowMat);
+        s.position.set(lx, 0.72, -2.16);
+        s.scale.set(0.7, 0.7, 1);
+        s.visible = false;
+        group.add(s);
+        tailGlows.push(s);
+      }
+
       this.rootGroup.add(group);
       this.trafficPool.push({
         group,
@@ -232,6 +270,9 @@ export class DynamicEntitiesManager {
         frontLeftWheel,
         frontRightWheel,
         taxiTop,
+        headRig,
+        tailGlowMat,
+        tailGlows,
       });
     }
   }
@@ -340,6 +381,7 @@ export class DynamicEntitiesManager {
       this.createTrafficPool(nTraffic - this.trafficPool.length);
     }
     const headlightsOn = state.isWet || state.headlightsOn || state.nightFactor > 0.25;
+    const ambientBeam = computeBeamIntensity(state.headlightsOn, state.nightFactor, state.isWet);
     const blinkOn = Math.sin(state.simTime * 7.5) > 0;
     for (let i = 0; i < this.trafficPool.length; i++) {
       const vm = this.trafficPool[i];
@@ -401,6 +443,14 @@ export class DynamicEntitiesManager {
       vm.rightBlinkerMat.color.setHex(rightBlink ? 0xffa61a : 0x4a3110);
       vm.frontLeftWheel.rotation.y = steerRad;
       vm.frontRightWheel.rotation.y = steerRad;
+
+      const nearLights = dx * dx + dz * dz <= 140 * 140;
+      const flashCycle = flashing ? (Math.sin(state.simTime * 16.0) > 0 ? 1.0 : 0.35) : 0;
+      vm.headRig.setIntensity(nearLights ? Math.max(ambientBeam, flashCycle) : 0, state.isWet);
+      const tailIntensity = braking ? 0.95 : ambientBeam > 0.1 ? 0.38 : 0;
+      vm.tailGlowMat.opacity = tailIntensity;
+      vm.tailGlowMat.color.setHex(braking ? 0xff2a18 : 0xb01812);
+      for (const s of vm.tailGlows) s.visible = tailIntensity > 0.03;
     }
 
     // 4. Pedestrians
