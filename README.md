@@ -1,5 +1,7 @@
 # 41AT İstanbul — 8-Bit WebAssembly Bus Simulator
 
+[![41AT İstanbul — Gameplay Video](https://img.youtube.com/vi/6vxmNiRRenM/maxresdefault.jpg)](https://www.youtube.com/watch?v=6vxmNiRRenM)
+
 A 1:1 real-world recreation of Istanbul's **İETT 41AT** bus line (Ayazağa ↔ Davutpaşa YTÜ), built with a [Blood](https://github.com/anomalyco/blood) WebAssembly simulation core and a Three.js 8-bit retro frontend.
 
 Drive a city bus along the real 41AT route through a complete OSM + Copernicus DEM reconstruction of Istanbul: real roads and bridges, building footprints, terrain elevation, Haliç water, parks, historic walls, traffic lights, crosswalks, street lamps, and live traffic and pedestrians. The render pipeline outputs a pixelated 480×270 frame with 4×4 Bayer ordered dithering and 5/6/5-bit color quantization, paired with a 1280×720 2D HUD and a 3D IETT driver cockpit.
